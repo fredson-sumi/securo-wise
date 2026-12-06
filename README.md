@@ -14,22 +14,6 @@ The first sync reads your whole history. A long one takes a few syncs, each cont
 
 Card payments carry the amount and the merchant's name. Wise doesn't give a token the merchant's category, location or the original foreign amount.
 
-### Sample
-
-A Wise sandbox account (fake money) synced into Securo, with money received, card payments, a send, conversions and a Jar. Each balance and the Jar become an account. The categories were set in Securo: Wise doesn't give one.
-
-On the dashboard, the Wise balances count toward the available balance and net worth, money received toward income, and card payments toward spending:
-
-![Securo's dashboard: Wise balances in the available balance, money received in monthly income, card payments in monthly expenses and spending by category](docs/images/securo-dashboard.png)
-
-On **Accounts**, they sit under one **Wise** bank connection:
-
-![Securo's Accounts page with the Wise connection: a personal and a business account in AUD, EUR, GBP and USD, and a Holiday Jar](docs/images/securo-accounts.png)
-
-Card payments land on the balance they were paid from, with the merchant's name. ("Acquirer Name" is what Wise's sandbox calls a merchant unless the test names one.) Conversions and Jar moves land on both balances, under **Transfers**.
-
-![Securo's Transactions page: Wise card payments by merchant, each on its Wise balance](docs/images/securo-transactions.png)
-
 ## Who can use it
 
 Wise lets you create an API token only from a **Wise business account**. That token also reads your personal profile. Without a business account:
@@ -84,6 +68,22 @@ The plugin itself uses only the Python standard library. [DESIGN.md](DESIGN.md) 
 
 - `scripts/sample.py` writes a redacted sample of what Wise returns for a token (digits become 9, names become X). It refuses to write inside the repo.
 - `scripts/sandbox.py` creates test activity in a Wise sandbox account (`api.wise-sandbox.com`, fake money). It needs a full-access sandbox token.
+
+## Sample
+
+A Wise sandbox account (fake money) synced into Securo, with money received, card payments, a send, conversions and a Jar. Each balance and the Jar become an account. The categories were set in Securo: Wise doesn't give one.
+
+On the dashboard, the Wise balances count toward the available balance and net worth, money received toward income, and card payments toward spending:
+
+![Securo's dashboard: Wise balances in the available balance, money received in monthly income, card payments in monthly expenses and spending by category](docs/images/securo-dashboard.png)
+
+On **Accounts**, they sit under one **Wise** bank connection:
+
+![Securo's Accounts page with the Wise connection: a personal and a business account in AUD, EUR, GBP and USD, and a Holiday Jar](docs/images/securo-accounts.png)
+
+Card payments land on the balance they were paid from, with the merchant's name. Conversions and Jar moves land on both balances, under **Transfers**.
+
+![Securo's Transactions page: Wise card payments by merchant, each on its Wise balance](docs/images/securo-transactions.png)
 
 ## License
 

@@ -5,7 +5,7 @@
     "en": "Syncs Wise as a connected bank with a read-only API token: every currency balance of your personal and business profiles, and their activity.",
     "pt-BR": "Sincroniza a Wise como um banco conectado com um token de API somente leitura: cada saldo em moeda dos seus perfis pessoal e empresarial, e suas movimentações."
   },
-  "version": "0.1.0",
+  "version": "0.1.1",
   "repository": "https://github.com/fredson-sumi/securo-wise",
   "license": "MIT",
   "min_securo_version": "0.20.0",

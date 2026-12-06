@@ -14,6 +14,22 @@ The first sync reads your whole history. A long one takes a few syncs, each cont
 
 Card payments carry the amount and the merchant's name. Wise doesn't give a token the merchant's category, location or the original foreign amount.
 
+### Sample
+
+A Wise sandbox account (fake money) synced into Securo, with money received, card payments, a send, conversions and a Jar. Each balance and the Jar become an account. The categories were set in Securo: Wise doesn't give one.
+
+On the dashboard, the Wise balances count toward the available balance and net worth, money received toward income, and card payments toward spending:
+
+![Securo's dashboard: Wise balances in the available balance, money received in monthly income, card payments in monthly expenses and spending by category](docs/images/securo-dashboard.png)
+
+On **Accounts**, they sit under one **Wise** bank connection:
+
+![Securo's Accounts page with the Wise connection: a personal and a business account in AUD, EUR, GBP and USD, and a Holiday Jar](docs/images/securo-accounts.png)
+
+Card payments land on the balance they were paid from, with the merchant's name. ("Acquirer Name" is what Wise's sandbox calls a merchant unless the test names one.) Conversions and Jar moves land on both balances, under **Transfers**.
+
+![Securo's Transactions page: Wise card payments by merchant, each on its Wise balance](docs/images/securo-transactions.png)
+
 ## Who can use it
 
 Wise lets you create an API token only from a **Wise business account**. That token also reads your personal profile. Without a business account:
@@ -29,8 +45,16 @@ The plugin can't read Wise's balance statements either way: outside the US, Cana
 ## Set up Wise
 
 1. Sign in to Wise and open **Settings → Integrations and tools → API tokens** ([direct link](https://wise.com/your-account/integrations-and-tools/api-tokens)).
+
+   ![Wise's API tokens page with no tokens yet, and the Add new token button](docs/images/wise-no-tokens.png)
+
 2. **Add new token**, give it a name, and pick **Read only**. Leave "Allowed IPs" empty unless your Securo server has a fixed public IP; if you fill it in, include that IP.
-3. Confirm with Wise's 2-step verification and copy the token.
+
+   ![Wise's Create an API token form with Read only selected](docs/images/wise-create-token.png)
+
+3. Confirm with Wise's 2-step verification. The token shows on the API tokens page with **Limited permissions**; **Reveal key** shows it, to copy.
+
+   ![Wise's API tokens page listing a read-only token, with Limited permissions and Reveal key](docs/images/wise-token-list.png)
 
 ## Set up Securo
 

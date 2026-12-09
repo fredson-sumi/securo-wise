@@ -59,9 +59,9 @@ def test_the_logo_accounts_name_is_a_small_png_the_package_ships():
         assert len(data) <= 64 * 1024  # the catalog's limit for icon.png, the stricter of the two
 
 
-def test_it_asks_for_jars_as_well_as_currency_balances():
+def test_it_asks_for_jars_and_hidden_balances_as_well_as_currency_balances():
     _, fake = sync()
-    assert "/v4/profiles/10000001/balances?types=STANDARD,SAVINGS" in fake.requests
+    assert "/v4/profiles/10000001/balances?types=STANDARD,SAVINGS&includeHidden=true" in fake.requests
 
 
 def test_a_jar_is_a_savings_account_named_after_the_jar():
@@ -92,7 +92,7 @@ def test_amounts_are_plain_strings(value, text):
 def test_balances_arrive_as_decimals_not_floats():
     # 0.1 + 0.2 is the classic float trap; the client parses JSON numbers as Decimal.
     routes = load()
-    routes["/v4/profiles/10000001/balances?types=STANDARD,SAVINGS"][1]["amount"]["value"] = 0.30000000000000004
+    routes["/v4/profiles/10000001/balances?types=STANDARD,SAVINGS&includeHidden=true"][1]["amount"]["value"] = 0.30000000000000004
     result, _ = sync(routes)
     assert by_id(result["data"])["wise:10000001:50000012"]["balance"] == "0.3"
 

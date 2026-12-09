@@ -14,7 +14,7 @@ The samples were redacted: every digit became 9, every id became a fake such as 
 | Call | Status | Notes |
 |---|---|---|
 | `GET /v2/profiles` | 200 | Both profiles. `type` is `PERSONAL` or `BUSINESS`. |
-| `GET /v4/profiles/{p}/balances?types=STANDARD,SAVINGS` | 200 | See [Balances](#balances). |
+| `GET /v4/profiles/{p}/balances?types=STANDARD,SAVINGS&includeHidden=true` | 200 | See [Balances](#balances). Without `includeHidden=true`, hidden balances are left out. |
 | `GET /v1/profiles/{p}/activities?size=100[&nextCursor=…][&since=…]` | 200 | See [Activities](#activities). |
 | `GET /v1/transfers/{id}` | 200, sometimes 403 | 6 of 13 business transfers returned 403, probably payments other people sent. The plugin must work without this call. |
 | `GET /v3/profiles/{p}/quotes/{quoteUuid}` | 200 | Holds the fee in `paymentOptions[]`, under the option whose `payIn` is `BALANCE`. |
@@ -33,7 +33,7 @@ Each balance has these fields:
 - `amount`, `cashAmount`, `reservedAmount` and `totalWorth`, each as `{value, currency}`
 - `investmentState`
 - `creationTime`, `modificationTime`
-- `visible`, `primary`
+- `visible`, `primary`: closing a currency in Wise doesn't delete its balance, it sets `visible: false`. Such a balance only comes back with `includeHidden=true`, and the activities feed still lists its old activity (seen on a reporter's production account, issue #1).
 - `groupId`
 - `recipientId`
 
@@ -115,9 +115,12 @@ These come from a sandbox account (`api.wise-sandbox.com`, fake money). `scripts
   - **Destination:** the balance the title names. It is either a Jar's `name`, or a currency code meaning that currency's STANDARD balance.
   - **Source:** for a conversion, the STANDARD balance in `secondaryAmount`'s currency. For a move without `secondaryAmount`, the *other* balance in the same currency.
 
+  **`AUTO_CONVERSION`** (Wise converting to cover a payment in a currency the balance lacked) has the same shape as a conversion: title `To <strong>NZD</strong>`, description `Auto converted`, `primaryAmount` what arrived, `secondaryAmount` what left, no `<positive>`. The plugin maps it exactly like an `INTERBALANCE` conversion (seen on a reporter's production account, issue #1).
+
   If the source or destination can't be told apart, for example a Jar named like a currency code or two Jars in the same currency, the sync fails with a clear message instead of guessing.
 
   No endpoint looks up a `BALANCE_TRANSACTION`: `/v1/…/balance-transactions/{id}`, `/v2/…/balance-movements/{id}` and `/v1/…/balance-movements/{id}` all return 404.
+- **A card payment paid from more than one balance** (seen in the sandbox: 20 NZD with 5 NZD in the NZD balance, the rest from USD) is one `CARD_PAYMENT` whose `secondaryAmount` names the currencies only: `USD, NZD`. Neither the feed nor the card-transaction endpoints (403) say how much left each balance, so the plugin fails the sync, naming the payment's date, amount and currencies, rather than guess. When the payment currency's balance is empty, Wise charges another balance instead and the payment looks like any cross-currency card payment (`20 NZD` / `10.85 USD`).
 - **Transfer states that move no money:**
 
   | `status` | `description` | What happened |

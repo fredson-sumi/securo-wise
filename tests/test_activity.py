@@ -76,3 +76,13 @@ def test_the_day_is_the_utc_day_wise_created_it():
     assert parse(_item(createdOn="2026-11-10T23:59:59.999Z")).day == date(2026, 11, 10)
     with pytest.raises(WiseError, match="date"):
         parse(_item(createdOn="10/11/2026"))
+
+
+def test_a_payment_from_several_balances_fails_saying_so():
+    # Seen in the sandbox: 20 NZD paid from a 5 NZD balance plus USD. The feed
+    # names the currencies only, and the card details endpoint answers 403.
+    item = {"id": "a1", "type": "CARD_PAYMENT", "resource": {"type": "CARD_TRANSACTION", "id": "1"},
+            "title": "<strong>Example Shop</strong>", "description": "", "primaryAmount": "20 NZD",
+            "secondaryAmount": "USD, NZD", "status": "COMPLETED", "createdOn": "2026-12-08T23:37:35.830Z"}
+    with pytest.raises(WiseError, match=r"CARD_PAYMENT on 2026-12-08 of 20 NZD was paid from more than one balance \(USD, NZD\)"):
+        parse(item)

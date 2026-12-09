@@ -15,6 +15,8 @@ from typing import Any
 from securo_wise.errors import WiseError
 
 _TAG = re.compile(r"</?[a-z]+>")
+#: A payment Wise funded from several balances names their currencies, with no amounts.
+_SPLIT = re.compile(r"[A-Z]{3}(?:, [A-Z]{3})+")
 _AMOUNT = re.compile(r"(?P<sign>\+\s*)?(?P<number>\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s(?P<currency>[A-Z]{3})")
 
 #: Feed status -> contract status; None: the activity moved no money (yet), leave it out (D10).
@@ -79,6 +81,13 @@ def parse(item: dict[str, Any]) -> Activity:
     primary, incoming = parse_amount(str(item.get("primaryAmount") or ""))
     secondary_text = str(item.get("secondaryAmount") or "")
     secondary = None
+    if _SPLIT.fullmatch(_TAG.sub("", secondary_text).strip()):
+        raise WiseError(
+            f"A Wise {item.get('type') or 'activity'} on {str(item.get('createdOn') or '')[:10]} of "
+            f"{primary.value} {primary.currency} was paid from more than one balance "
+            f"({_TAG.sub('', secondary_text).strip()}). Wise's activity feed doesn't say how much came "
+            "from each, so this plugin can't record it on the right balances."
+        )
     if secondary_text:
         secondary, secondary_in = parse_amount(secondary_text)
         if secondary_in != incoming:

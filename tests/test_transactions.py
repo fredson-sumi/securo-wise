@@ -63,9 +63,13 @@ def test_a_transaction_names_its_payee_and_where_it_came_from():
 
 
 def _edge(index: int) -> list[tuple[str, tuple]]:
+    return _edge_item(EDGE["activities"][index])
+
+
+def _edge_item(item: dict) -> list[tuple[str, tuple]]:
     lookup = Balances(10000001, EDGE["balances"])
     return [(account, (t["external_id"], t["type"], t["amount"], t["currency"], t["description"], t["payee"]))
-            for account, t in transactions(parse(EDGE["activities"][index]), lookup)]
+            for account, t in transactions(parse(item), lookup)]
 
 
 def test_money_into_a_jar_leaves_the_currency_balance_and_reaches_the_jar():
@@ -158,3 +162,32 @@ def test_the_fee_of_a_same_currency_send_is_noted_but_the_amount_stays_whole():
     assert (sent["amount"], sent["raw_data"]["fee"]) == ("1204.85", "4.85")
     cross = next(t for a in data["accounts"] for t in a["transactions"] if t["external_id"] == "wise:10000002:activity-0006")
     assert "fee" not in cross["raw_data"]  # USD out, BRL sent: not comparable here
+
+
+def test_an_auto_conversion_leaves_one_currency_and_arrives_in_the_other():
+    # Wise converting to cover a payment: shaped like a conversion (issue #1).
+    item = {**EDGE["activities"][2], "id": "edge-auto", "type": "AUTO_CONVERSION", "description": "Auto converted"}
+    assert _edge_item(item) == [
+        ("wise:10000001:51000001", ("wise:10000001:edge-auto", "debit", "50", "EUR", "Wise: converted EUR to USD", None)),
+        ("wise:10000001:51000002", ("wise:10000001:edge-auto:in", "credit", "54.62", "USD", "Wise: converted EUR to USD", None)),
+    ]
+
+
+def test_a_closed_currency_still_takes_its_old_activity():
+    # Closing a currency in Wise hides its balance; the plugin asks for hidden
+    # balances, so old activity in that currency lands there (issue #1).
+    routes = load()
+    path = "/v4/profiles/10000002/balances?types=STANDARD,SAVINGS&includeHidden=true"
+    hidden = {**routes[path][0], "id": 50000029, "currency": "NZD", "visible": False,
+              "amount": {"value": 0, "currency": "NZD"}}
+    routes[path] = [*routes[path], hidden]
+    feed = routes["/v1/profiles/10000002/activities?size=100"]["activities"]
+    spent = {**feed[0], "id": "activity-nzd-1", "primaryAmount": "20 NZD", "secondaryAmount": ""}
+    topped = {**EDGE["activities"][2], "id": "activity-nzd-2", "type": "AUTO_CONVERSION",
+              "title": "To <strong>NZD</strong>", "primaryAmount": "20 NZD", "secondaryAmount": "11.5 USD"}
+    routes["/v1/profiles/10000002/activities?size=100"] = {**routes["/v1/profiles/10000002/activities?size=100"],
+                                                          "activities": [*feed, spent, topped]}
+    accounts = by_account(sync(routes))
+    nzd = accounts["wise:10000002:50000029"]
+    assert sorted(v[:3] for v in nzd.values()) == [("credit", "20", "NZD"), ("debit", "20", "NZD")]
+    assert accounts["wise:10000002:50000021"]["wise:10000002:activity-nzd-2"][:3] == ("debit", "11.5", "USD")

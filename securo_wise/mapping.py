@@ -3,8 +3,9 @@
 One-sided activities (card payments, transfers, deposits, fees...) move one
 balance by their balance-side amount: on the real account, adding these up
 per currency gave Wise's balances exactly (D5). `INTERBALANCE` activities
-(conversions and Jar moves) move two balances: a debit on the source and a
-credit on the destination, which the title names ("To <Jar name>" / "To EUR") (D7).
+(conversions and Jar moves) and `AUTO_CONVERSION` activities (Wise converting
+to cover a payment) move two balances: a debit on the source and a credit on
+the destination, which the title names ("To <Jar name>" / "To EUR") (D7).
 
 An activity the plugin can't place on exactly one balance fails the sync,
 naming why: a guess would put money on the wrong account.
@@ -18,6 +19,9 @@ from securo_wise.errors import WiseError
 from securo_wise.payload import account_id, number
 
 INTERBALANCE = "INTERBALANCE"
+AUTO_CONVERSION = "AUTO_CONVERSION"
+#: Activity types that move money between two of the person's own balances.
+MOVES = (INTERBALANCE, AUTO_CONVERSION)
 
 
 def transaction_id(profile_id: Any, activity: Activity, suffix: str = "") -> str:
@@ -109,7 +113,7 @@ def transactions(activity: Activity, balances: Balances) -> list[tuple[str, dict
     """(account external id, contract transaction) pairs for one activity; none when it moved no money."""
     if activity.status is None:
         return []
-    if activity.type == INTERBALANCE:
+    if activity.type in MOVES:
         return _move(activity, balances)
     moved = activity.balance_amount
     balance = balances.standard_for(moved.currency, activity)
@@ -136,13 +140,13 @@ def _fee(activity: Activity):
 
 def _move(activity: Activity, balances: Balances) -> list[tuple[str, dict[str, Any]]]:
     if activity.incoming:
-        raise WiseError("A Wise INTERBALANCE activity came marked as incoming, which this plugin hasn't seen.")
+        raise WiseError(f"A Wise {activity.type} activity came marked as incoming, which this plugin hasn't seen.")
     name = activity.title.removeprefix("To ").strip()
     if name == activity.title:
-        raise WiseError("A Wise INTERBALANCE activity has a title this plugin doesn't know.")
+        raise WiseError(f"A Wise {activity.type} activity has a title this plugin doesn't know.")
     destination = balances.named(name, activity)
     if activity.primary.currency != destination["currency"]:
-        raise WiseError("A Wise INTERBALANCE activity arrived in a currency other than its destination's.")
+        raise WiseError(f"A Wise {activity.type} activity arrived in a currency other than its destination's.")
     if activity.secondary is not None and activity.secondary.currency != activity.primary.currency:
         source = balances.standard_for(activity.secondary.currency, activity)  # a conversion
     else:

@@ -58,7 +58,10 @@ def profiles_with_balances(wise: WiseClient) -> list[tuple[dict[str, Any], list[
         raise WiseError("Wise answered /v2/profiles with something other than a list.")
     result = []
     for profile in profiles:
-        balances = wise.get(f"/v4/profiles/{profile['id']}/balances", {"types": BALANCE_TYPES})
+        # Hidden balances too: closing a currency in Wise only hides its balance,
+        # and the feed keeps that currency's activity (issue #1, D6).
+        balances = wise.get(f"/v4/profiles/{profile['id']}/balances",
+                            {"types": BALANCE_TYPES, "includeHidden": "true"})
         if not isinstance(balances, list):
             raise WiseError("Wise answered /v4/profiles/{id}/balances with something other than a list.")
         result.append((profile, balances))

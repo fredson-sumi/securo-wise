@@ -80,14 +80,15 @@ def test_the_day_is_the_utc_day_wise_created_it_when_no_zone_is_given():
         parse(_item(createdOn="10/11/2026"))
 
 
-def test_a_payment_from_several_balances_fails_saying_so():
+def test_a_payment_from_several_balances_keeps_their_currencies_and_no_balance_amount():
     # Seen in the sandbox: 20 NZD paid from a 5 NZD balance plus USD. The feed
     # names the currencies only, and the card details endpoint answers 403.
     item = {"id": "a1", "type": "CARD_PAYMENT", "resource": {"type": "CARD_TRANSACTION", "id": "1"},
             "title": "<strong>Example Shop</strong>", "description": "", "primaryAmount": "20 NZD",
             "secondaryAmount": "USD, NZD", "status": "COMPLETED", "createdOn": "2026-12-08T23:37:35.830Z"}
-    with pytest.raises(WiseError, match=r"CARD_PAYMENT on 2026-12-08 of 20 NZD was paid from more than one balance \(USD, NZD\)"):
-        parse(item)
+    parsed = parse(item)
+    assert parsed.paid_from == ("USD", "NZD")
+    assert parsed.secondary is None and parsed.primary.value == Decimal("20")
 
 
 @pytest.mark.parametrize(
@@ -102,10 +103,10 @@ def test_the_day_is_the_workspace_s_day(created, zone, day):
     assert parse(_item(createdOn=created), ZoneInfo(zone)).day == day
 
 
-def test_a_payment_from_several_balances_names_the_workspace_s_day():
+def test_a_payment_from_several_balances_is_dated_in_the_workspace_s_day():
     item = _item(createdOn="2026-11-11T01:30:00.000Z", secondaryAmount="USD, EUR")
-    with pytest.raises(WiseError, match="on 2026-11-10 of"):
-        parse(item, ZoneInfo("America/Sao_Paulo"))
+    parsed = parse(item, ZoneInfo("America/Sao_Paulo"))
+    assert (parsed.day, parsed.paid_from) == (date(2026, 11, 10), ("USD", "EUR"))
 
 
 @pytest.mark.parametrize("host", ["America/Sao_Paulo", "Asia/Tokyo"])

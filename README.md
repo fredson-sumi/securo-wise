@@ -14,6 +14,8 @@ The first sync reads your whole history. A long one takes a few syncs, each cont
 
 Card payments carry the amount and the merchant's name. Wise doesn't give a token the merchant's category, location or the original foreign amount.
 
+When a balance is short, Wise can pay one card payment from several balances, and it doesn't tell a token how much came from each. Such a payment syncs with the merchant's name and an amount of 0, under the plugin's **Needs review** category; its notes say what was paid and from which balances. Look it up in Wise and add each part as a transaction on its Wise balance: later syncs leave those alone.
+
 ## Who can use it
 
 Wise lets you create an API token only from a **Wise business account**. That token also reads your personal profile. Without a business account:

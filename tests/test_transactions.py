@@ -1,6 +1,7 @@
 """Activities become transactions on the right accounts. Made-up fixtures only (D3)."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -8,7 +9,7 @@ import pytest
 
 from securo_wise.activity import parse
 from securo_wise.errors import WiseError
-from securo_wise.mapping import OWN_BALANCES_PREFIX, Balances, transactions
+from securo_wise.mapping import NEEDS_REVIEW_PREFIX, OWN_BALANCES_PREFIX, Balances, transactions
 from securo_wise.plugin import Wise
 from tests.fake_wise import FakeWise, load
 
@@ -191,6 +192,57 @@ def test_a_closed_currency_still_takes_its_old_activity():
     nzd = accounts["wise:10000002:50000029"]
     assert sorted(v[:3] for v in nzd.values()) == [("credit", "20", "NZD"), ("debit", "20", "NZD")]
     assert accounts["wise:10000002:50000021"]["wise:10000002:activity-nzd-2"][:3] == ("debit", "11.5", "USD")
+
+
+def _with_split_payment(**changes) -> dict:
+    """The business feed plus a 20 EUR card payment Wise funded from USD and EUR (issue #3)."""
+    routes = load()
+    path = "/v1/profiles/10000002/activities?size=100"
+    feed = routes[path]["activities"]
+    split = {**feed[0], "id": "activity-split", "resource": {"type": "CARD_TRANSACTION", "id": "80000009"},
+             "title": "<strong>Example Shop</strong>", "primaryAmount": "20 EUR", "secondaryAmount": "USD, EUR",
+             **changes}
+    routes[path] = {**routes[path], "activities": [split, *feed]}
+    return routes
+
+
+def test_a_payment_from_several_balances_is_a_note_for_0_and_the_rest_still_syncs():
+    data = sync(_with_split_payment())
+    assert by_account(data) == {**by_account(sync()), "wise:10000002:50000023": {
+        **by_account(sync())["wise:10000002:50000023"],
+        "wise:10000002:activity-split": ("debit", "0", "EUR", "2026-11-10", "posted"),
+    }}
+    note = next(t for a in data["accounts"] for t in a["transactions"] if t["external_id"].endswith("activity-split"))
+    assert (note["description"], note["payee"]) == ("Example Shop", "Example Shop")  # as Wise names it
+    assert note["notes"] == (
+        "Wise needs review: Wise paid this 20 EUR from your USD and EUR balances and doesn't say how much "
+        "came from each. Add each part by hand on its Wise balance; this row stays at 0."
+    )
+    assert note["notes"].startswith(NEEDS_REVIEW_PREFIX)
+    assert note["raw_data"] == {"activity_type": "CARD_PAYMENT", "resource_type": "CARD_TRANSACTION",
+                                "amount": "20", "currency": "EUR", "paid_from": ["USD", "EUR"]}
+
+
+def test_a_note_goes_on_a_balance_it_was_paid_from_when_the_payment_currency_has_none():
+    data = by_account(sync(_with_split_payment(primaryAmount="20 NZD", secondaryAmount="USD, NZD")))
+    assert data["wise:10000002:50000021"]["wise:10000002:activity-split"][:3] == ("debit", "0", "USD")
+
+
+def test_a_payment_from_several_balances_the_profile_lacks_fails():
+    with pytest.raises(WiseError, match="no NZD balance"):
+        sync(_with_split_payment(primaryAmount="20 NZD", secondaryAmount="JPY, NZD"))
+
+
+def test_a_pending_payment_from_several_balances_is_noted_as_pending_and_its_cancel_drops_it():
+    now = lambda: datetime(2026, 11, 20, tzinfo=timezone.utc)  # the payment is inside the re-read window
+    plugin = Wise(http=FakeWise(_with_split_payment(status="IN_PROGRESS")), now=now)
+    first = plugin.sync({"state": {}}, CONTEXT)
+    assert by_account(first["data"])["wise:10000002:50000023"]["wise:10000002:activity-split"][4] == "pending"
+    cancelled = Wise(http=FakeWise(_with_split_payment(status="CANCELLED")), now=now)
+    second = cancelled.sync({"state": first["state"]}, CONTEXT)
+    note = next(t for a in second["data"]["accounts"] for t in a["transactions"]
+                if t["external_id"].endswith("activity-split"))
+    assert (note["amount"], note["status"]) == ("0", "posted") and note["description"].endswith("(cancelled)")
 
 
 def _context(zone_name: str) -> SimpleNamespace:

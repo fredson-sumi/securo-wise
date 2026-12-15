@@ -48,6 +48,8 @@ class Activity:
     incoming: bool
     status: str | None  # "posted", "pending", or None when it moved no money
     day: date
+    #: The balances' currencies when Wise paid it from several, with no amount for each (D15).
+    paid_from: tuple[str, ...] = ()
 
     @property
     def balance_amount(self) -> Amount:
@@ -90,14 +92,11 @@ def parse(item: dict[str, Any], zone: tzinfo = timezone.utc) -> Activity:
     primary, incoming = parse_amount(str(item.get("primaryAmount") or ""))
     secondary_text = str(item.get("secondaryAmount") or "")
     secondary = None
-    if _SPLIT.fullmatch(_TAG.sub("", secondary_text).strip()):
-        raise WiseError(
-            f"A Wise {item.get('type') or 'activity'} on {day.isoformat()} of "
-            f"{primary.value} {primary.currency} was paid from more than one balance "
-            f"({_TAG.sub('', secondary_text).strip()}). Wise's activity feed doesn't say how much came "
-            "from each, so this plugin can't record it on the right balances."
-        )
-    if secondary_text:
+    paid_from: tuple[str, ...] = ()
+    split = _TAG.sub("", secondary_text).strip()
+    if _SPLIT.fullmatch(split):
+        paid_from = tuple(split.split(", "))
+    elif secondary_text:
         secondary, secondary_in = parse_amount(secondary_text)
         if secondary_in != incoming:
             raise WiseError(f"Wise sent an activity whose two amounts disagree on direction: {masked(secondary_text)!r}.")
@@ -114,4 +113,5 @@ def parse(item: dict[str, Any], zone: tzinfo = timezone.utc) -> Activity:
         incoming=incoming,
         status=STATUS[status_text],
         day=day,
+        paid_from=paid_from,
     )

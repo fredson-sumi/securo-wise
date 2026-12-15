@@ -8,7 +8,9 @@ to cover a payment) move two balances: a debit on the source and a credit on
 the destination, which the title names ("To <Jar name>" / "To EUR") (D7).
 
 An activity the plugin can't place on exactly one balance fails the sync,
-naming why: a guess would put money on the wrong account.
+naming why: a guess would put money on the wrong account. The exception is a
+payment Wise funded from several balances without saying how much came from
+each: it becomes a note for 0 that asks the person to add the amounts (D15).
 """
 from __future__ import annotations
 
@@ -76,6 +78,11 @@ class Balances:
 OWN_BALANCES_PREFIX = "Wise: "
 
 
+#: The notes of a payment the person has to add by hand start with this, and the
+#: manifest's rule files it under the plugin's own Needs review category (D15).
+NEEDS_REVIEW_PREFIX = "Wise needs review: "
+
+
 def _label(balance: dict[str, Any]) -> str:
     if balance.get("type") == "SAVINGS":
         return f"{(balance.get('name') or 'Jar').strip()} Jar"
@@ -113,6 +120,8 @@ def transactions(activity: Activity, balances: Balances) -> list[tuple[str, dict
     """(account external id, contract transaction) pairs for one activity; none when it moved no money."""
     if activity.status is None:
         return []
+    if activity.paid_from:
+        return [_needs_review(activity, balances)]
     if activity.type in MOVES:
         return _move(activity, balances)
     moved = activity.balance_amount
@@ -123,6 +132,28 @@ def transactions(activity: Activity, balances: Balances) -> list[tuple[str, dict
     if fee is not None:
         record["raw_data"]["fee"] = number(fee)
     return [(balances.account(balance), record)]
+
+
+def _needs_review(activity: Activity, balances: Balances) -> tuple[str, dict[str, Any]]:
+    """A payment from several balances: a row for 0 with a note, on the payment currency's balance if it has one (D15).
+
+    The note keeps the activity's own id, so later syncs update it rather than add another.
+    """
+    currencies = [activity.primary.currency, *activity.paid_from]
+    balance = next((balances.standard[c] for c in currencies if c in balances.standard), None)
+    if balance is None:
+        balance = balances.standard_for(activity.primary.currency, activity)  # fails, naming the currency
+    paid = f"{number(activity.primary.value)} {activity.primary.currency}"
+    record = _record(transaction_id(balances.profile_id, activity), activity, 0, balance["currency"],
+                     "credit" if activity.incoming else "debit", activity.title)
+    # The description stays the merchant's name, as on any card payment; what to do goes in the notes.
+    record["notes"] = (
+        f"{NEEDS_REVIEW_PREFIX}Wise paid this {paid} from your {' and '.join(activity.paid_from)} balances "
+        "and doesn't say how much came from each. Add each part by hand on its Wise balance; this row stays at 0."
+    )
+    record["raw_data"].update({"amount": number(activity.primary.value), "currency": activity.primary.currency,
+                               "paid_from": list(activity.paid_from)})
+    return balances.account(balance), record
 
 
 def _fee(activity: Activity):

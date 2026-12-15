@@ -95,7 +95,7 @@ def parse(item: dict[str, Any], zone: tzinfo = timezone.utc) -> Activity:
     paid_from: tuple[str, ...] = ()
     split = _TAG.sub("", secondary_text).strip()
     if _SPLIT.fullmatch(split):
-        paid_from = tuple(split.split(", "))
+        paid_from = tuple(re.findall(r"[A-Z]{3}", split))
     elif secondary_text:
         secondary, secondary_in = parse_amount(secondary_text)
         if secondary_in != incoming:

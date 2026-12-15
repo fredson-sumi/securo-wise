@@ -234,16 +234,61 @@ def test_a_payment_from_several_balances_the_profile_lacks_fails():
         sync(_with_split_payment(primaryAmount="20 NZD", secondaryAmount="JPY, NZD"))
 
 
-def test_a_pending_payment_from_several_balances_is_noted_as_pending_and_its_cancel_drops_it():
+def _split_note(data: dict) -> dict:
+    return next(t for a in data["accounts"] for t in a["transactions"] if t["external_id"].endswith("activity-split"))
+
+
+def test_a_pending_payment_from_several_balances_says_to_wait_and_its_cancel_says_there_is_nothing_to_add():
     now = lambda: datetime(2026, 11, 20, tzinfo=timezone.utc)  # the payment is inside the re-read window
     plugin = Wise(http=FakeWise(_with_split_payment(status="IN_PROGRESS")), now=now)
     first = plugin.sync({"state": {}}, CONTEXT)
-    assert by_account(first["data"])["wise:10000002:50000023"]["wise:10000002:activity-split"][4] == "pending"
+    pending = _split_note(first["data"])
+    assert pending["status"] == "pending"
+    # It may still be cancelled: parts added now would stay behind as spending.
+    assert pending["notes"] == (
+        "Wise is paying this 20 EUR from your USD and EUR balances and doesn't say how much comes from each. "
+        "Once Wise completes it, add each part by hand on its Wise balance; this row stays at 0. #wise-needs-review"
+    )
     cancelled = Wise(http=FakeWise(_with_split_payment(status="CANCELLED")), now=now)
-    second = cancelled.sync({"state": first["state"]}, CONTEXT)
-    note = next(t for a in second["data"]["accounts"] for t in a["transactions"]
-                if t["external_id"].endswith("activity-split"))
+    note = _split_note(cancelled.sync({"state": first["state"]}, CONTEXT)["data"])
     assert (note["amount"], note["status"]) == ("0", "posted") and note["description"].endswith("(cancelled)")
+    # Securo replaces the plugin's own notes with these, and keeps the category the row already has.
+    assert note["notes"] == "Wise cancelled this payment, so there's nothing to add by hand."
+
+
+def test_a_split_payment_cancelled_without_its_currencies_still_says_there_is_nothing_to_add():
+    # The cancelled item may no longer name the balances: the pending state remembers.
+    now = lambda: datetime(2026, 11, 20, tzinfo=timezone.utc)
+    first = Wise(http=FakeWise(_with_split_payment(status="IN_PROGRESS")), now=now).sync({"state": {}}, CONTEXT)
+    assert first["state"]["pending"]["wise:10000002:activity-split"][-1] == "review"
+    second = Wise(http=FakeWise(_with_split_payment(status="CANCELLED", secondaryAmount="")), now=now).sync(
+        {"state": first["state"]}, CONTEXT)
+    assert _split_note(second["data"])["notes"] == "Wise cancelled this payment, so there's nothing to add by hand."
+
+
+def test_a_cancelled_payment_sent_as_pending_without_a_split_gets_no_notes():
+    now = lambda: datetime(2026, 11, 20, tzinfo=timezone.utc)
+    first = Wise(http=FakeWise(_with_split_payment(status="IN_PROGRESS", secondaryAmount="")), now=now).sync({"state": {}}, CONTEXT)
+    second = Wise(http=FakeWise(_with_split_payment(status="CANCELLED", secondaryAmount="")), now=now).sync(
+        {"state": first["state"]}, CONTEXT)
+    assert "notes" not in _split_note(second["data"])
+
+
+def test_money_returned_to_several_balances_is_a_credit_worded_as_a_return():
+    data = sync(_with_split_payment(primaryAmount="<positive>+ 20 EUR</positive>",
+                                    secondaryAmount="<positive>USD, EUR</positive>"))
+    note = _split_note(data)
+    assert (note["type"], note["amount"], note["currency"]) == ("credit", "0", "EUR")
+    assert note["notes"] == (
+        "Wise returned this 20 EUR to your USD and EUR balances and doesn't say how much went to each. "
+        "Add each part by hand on its Wise balance; this row stays at 0. #wise-needs-review"
+    )
+
+
+def test_three_balances_read_as_a_list():
+    note = _split_note(sync(_with_split_payment(secondaryAmount="USD, BRL, EUR")))
+    assert note["notes"].startswith("Wise paid this 20 EUR from your USD, BRL and EUR balances ")
+    assert note["raw_data"]["paid_from"] == ["USD", "BRL", "EUR"]
 
 
 def _context(zone_name: str) -> SimpleNamespace:

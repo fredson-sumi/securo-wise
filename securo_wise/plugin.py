@@ -20,6 +20,8 @@ activity again.
 - `pending`: transactions sent as pending, by external id, as
   `[account, type, currency, description]`, so one Wise cancels can be
   sent again as a posted zero (the contract has no way to delete) (D10).
+  A payment from several balances adds `"review"`, so its cancel says
+  there is nothing to add by hand (D15).
 """
 from __future__ import annotations
 
@@ -109,7 +111,10 @@ class _Run:
         # A page boundary can repeat an item; Securo refuses a list with the same id twice.
         records[record["external_id"]] = record
         if record["status"] == "pending":
-            self.pending[record["external_id"]] = [account_key, record["type"], record["currency"], record["description"]]
+            sent = [account_key, record["type"], record["currency"], record["description"]]
+            if "notes" in record:  # a payment from several balances: its cancel has to say so (D15)
+                sent.append("review")
+            self.pending[record["external_id"]] = sent
         else:
             self.pending.pop(record["external_id"], None)
 
@@ -119,7 +124,7 @@ class _Run:
             sent = self.pending.pop(external_id, None)
             if sent is None:
                 continue
-            account_key, kind, currency, description = sent
+            account_key, kind, currency, description, *marks = sent  # older states have no marks
             self.records.setdefault(account_key, {})[external_id] = {
                 "external_id": external_id,
                 "description": f"{description} (cancelled)"[:500],
@@ -132,6 +137,8 @@ class _Run:
                 "payee": item.title[:200] or None,
                 "raw_data": {"activity_type": item.type, "resource_type": item.resource_type, "cancelled": True},
             }
+            if "review" in marks or item.paid_from:  # its notes asked for the parts by hand: none to add now (D15)
+                self.records[account_key][external_id]["notes"] = mapping.CANCELLED_REVIEW_NOTES
             self.count += 1
 
     def page(self, profile_id: Any, cursor: str | None, since: str | None) -> dict[str, Any]:

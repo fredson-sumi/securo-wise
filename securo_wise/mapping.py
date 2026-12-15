@@ -14,7 +14,7 @@ each: it becomes a row for 0, tagged, whose notes ask the person to add the amou
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Iterable
 
 from securo_wise.activity import Activity
 from securo_wise.errors import WiseError
@@ -148,13 +148,40 @@ def _needs_review(activity: Activity, balances: Balances) -> tuple[str, dict[str
     record = _record(transaction_id(balances.profile_id, activity), activity, 0, balance["currency"],
                      "credit" if activity.incoming else "debit", activity.title)
     # The description stays the merchant's name, as on any card payment; what to do goes in the notes.
-    record["notes"] = (
-        f"Wise paid this {paid} from your {' and '.join(activity.paid_from)} balances and doesn't say how much "
-        f"came from each. Add each part by hand on its Wise balance; this row stays at 0. {NEEDS_REVIEW_TAG}"
-    )
+    record["notes"] = review_notes(activity)
     record["raw_data"].update({"amount": number(activity.primary.value), "currency": activity.primary.currency,
                                "paid_from": list(activity.paid_from)})
     return balances.account(balance), record
+
+
+def listing(items: Iterable[str]) -> str:
+    """"USD", "USD and NZD", "USD, NZD and EUR"."""
+    items = list(items)
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
+
+
+def review_notes(activity: Activity) -> str:
+    """What to do about a payment from several balances, by its direction and whether it completed (D15).
+
+    A pending one may still be cancelled, so it says to wait before adding the parts.
+    """
+    paid = f"{number(activity.primary.value)} {activity.primary.currency}"
+    balances = f"{listing(activity.paid_from)} balances"
+    pending = activity.status == "pending"
+    if activity.incoming:
+        moved = f"{'is returning' if pending else 'returned'} this {paid} to your {balances}"
+        part = f"{'goes' if pending else 'went'} to each"
+    else:
+        moved = f"{'is paying' if pending else 'paid'} this {paid} from your {balances}"
+        part = f"{'comes' if pending else 'came'} from each"
+    todo = ("Once Wise completes it, add each part by hand on its Wise balance" if pending
+            else "Add each part by hand on its Wise balance")
+    return f"Wise {moved} and doesn't say how much {part}. {todo}; this row stays at 0. {NEEDS_REVIEW_TAG}"
+
+
+#: The notes of a payment from several balances that Wise cancelled (D15). Without
+#: the tag: there is nothing left to add. Securo keeps the category it already has.
+CANCELLED_REVIEW_NOTES = "Wise cancelled this payment, so there's nothing to add by hand."
 
 
 def _fee(activity: Activity):

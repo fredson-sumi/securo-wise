@@ -79,7 +79,8 @@ OWN_BALANCES_PREFIX = "Wise: "
 
 
 #: The Securo tag (a hashtag in the notes) on a payment the person has to add by
-#: hand, so they can filter for it. The same in every language (D15).
+#: hand: they can filter for it, and the manifest's rule files it under the
+#: plugin's own Needs review category. The same in every language (D15).
 NEEDS_REVIEW_TAG = "#wise-needs-review"
 
 

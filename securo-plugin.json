@@ -43,6 +43,21 @@
         "conditions_op": "and",
         "conditions": [{ "field": "description", "op": "starts_with", "value": "Wise: " }],
         "actions": [{ "op": "set_category", "value": "transfers" }]
+      },
+      {
+        "key": "wise-needs-review",
+        "name": "Wise: a payment tagged #wise-needs-review goes under Needs review",
+        "conditions_op": "and",
+        "conditions": [{ "field": "notes", "op": "contains", "value": "#wise-needs-review" }],
+        "actions": [{ "op": "set_category", "value": "needs-review" }]
+      }
+    ],
+    "categories": [
+      {
+        "key": "needs-review",
+        "name": { "en": "Needs review", "pt-BR": "Revisar" },
+        "icon": "circle-help",
+        "color": "#D97706"
       }
     ]
   },

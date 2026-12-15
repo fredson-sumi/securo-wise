@@ -10,7 +10,7 @@ the destination, which the title names ("To <Jar name>" / "To EUR") (D7).
 An activity the plugin can't place on exactly one balance fails the sync,
 naming why: a guess would put money on the wrong account. The exception is a
 payment Wise funded from several balances without saying how much came from
-each: it becomes a note for 0 that asks the person to add the amounts (D15).
+each: it becomes a row for 0, tagged, whose notes ask the person to add the amounts (D15).
 """
 from __future__ import annotations
 
@@ -78,9 +78,9 @@ class Balances:
 OWN_BALANCES_PREFIX = "Wise: "
 
 
-#: The notes of a payment the person has to add by hand start with this, and the
-#: manifest's rule files it under the plugin's own Needs review category (D15).
-NEEDS_REVIEW_PREFIX = "Wise needs review: "
+#: The Securo tag (a hashtag in the notes) on a payment the person has to add by
+#: hand, so they can filter for it. The same in every language (D15).
+NEEDS_REVIEW_TAG = "#wise-needs-review"
 
 
 def _label(balance: dict[str, Any]) -> str:
@@ -135,9 +135,9 @@ def transactions(activity: Activity, balances: Balances) -> list[tuple[str, dict
 
 
 def _needs_review(activity: Activity, balances: Balances) -> tuple[str, dict[str, Any]]:
-    """A payment from several balances: a row for 0 with a note, on the payment currency's balance if it has one (D15).
+    """A payment from several balances: a tagged row for 0, on the payment currency's balance if it has one (D15).
 
-    The note keeps the activity's own id, so later syncs update it rather than add another.
+    The row keeps the activity's own id, so later syncs update it rather than add another.
     """
     currencies = [activity.primary.currency, *activity.paid_from]
     balance = next((balances.standard[c] for c in currencies if c in balances.standard), None)
@@ -148,8 +148,8 @@ def _needs_review(activity: Activity, balances: Balances) -> tuple[str, dict[str
                      "credit" if activity.incoming else "debit", activity.title)
     # The description stays the merchant's name, as on any card payment; what to do goes in the notes.
     record["notes"] = (
-        f"{NEEDS_REVIEW_PREFIX}Wise paid this {paid} from your {' and '.join(activity.paid_from)} balances "
-        "and doesn't say how much came from each. Add each part by hand on its Wise balance; this row stays at 0."
+        f"Wise paid this {paid} from your {' and '.join(activity.paid_from)} balances and doesn't say how much "
+        f"came from each. Add each part by hand on its Wise balance; this row stays at 0. {NEEDS_REVIEW_TAG}"
     )
     record["raw_data"].update({"amount": number(activity.primary.value), "currency": activity.primary.currency,
                                "paid_from": list(activity.paid_from)})

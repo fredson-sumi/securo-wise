@@ -1,6 +1,7 @@
 """Activities become transactions on the right accounts. Made-up fixtures only (D3)."""
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
@@ -9,7 +10,7 @@ import pytest
 
 from securo_wise.activity import parse
 from securo_wise.errors import WiseError
-from securo_wise.mapping import NEEDS_REVIEW_PREFIX, OWN_BALANCES_PREFIX, Balances, transactions
+from securo_wise.mapping import NEEDS_REVIEW_TAG, OWN_BALANCES_PREFIX, Balances, transactions
 from securo_wise.plugin import Wise
 from tests.fake_wise import FakeWise, load
 
@@ -215,10 +216,10 @@ def test_a_payment_from_several_balances_is_a_note_for_0_and_the_rest_still_sync
     note = next(t for a in data["accounts"] for t in a["transactions"] if t["external_id"].endswith("activity-split"))
     assert (note["description"], note["payee"]) == ("Example Shop", "Example Shop")  # as Wise names it
     assert note["notes"] == (
-        "Wise needs review: Wise paid this 20 EUR from your USD and EUR balances and doesn't say how much "
-        "came from each. Add each part by hand on its Wise balance; this row stays at 0."
+        "Wise paid this 20 EUR from your USD and EUR balances and doesn't say how much came from each. "
+        "Add each part by hand on its Wise balance; this row stays at 0. #wise-needs-review"
     )
-    assert note["notes"].startswith(NEEDS_REVIEW_PREFIX)
+    assert re.findall(r"#[\wÀ-ž-]+", note["notes"]) == [NEEDS_REVIEW_TAG]  # how Securo reads tags from notes
     assert note["raw_data"] == {"activity_type": "CARD_PAYMENT", "resource_type": "CARD_TRANSACTION",
                                 "amount": "20", "currency": "EUR", "paid_from": ["USD", "EUR"]}
 

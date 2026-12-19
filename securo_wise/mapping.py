@@ -2,10 +2,11 @@
 
 One-sided activities (card payments, transfers, deposits, fees...) move one
 balance by their balance-side amount: on the real account, adding these up
-per currency gave Wise's balances exactly (D5). `INTERBALANCE` activities
-(conversions and Jar moves) and `AUTO_CONVERSION` activities (Wise converting
-to cover a payment) move two balances: a debit on the source and a credit on
-the destination, which the title names ("To <Jar name>" / "To EUR") (D7).
+per currency gave Wise's balances exactly (D5). A send paid from outside Wise
+also has a credit for the money that came in to pay it (D17). `INTERBALANCE`
+activities (conversions and Jar moves) and `AUTO_CONVERSION` activities (Wise
+converting to cover a payment) move two balances: a debit on the source and a
+credit on the destination, which the title names ("To <Jar name>" / "To EUR") (D7).
 
 An activity the plugin can't place on exactly one balance fails the sync,
 naming why: a guess would put money on the wrong account. The exception is a
@@ -18,12 +19,20 @@ from typing import Any, Iterable
 
 from securo_wise.activity import Activity
 from securo_wise.errors import WiseError
+from securo_wise.funding import Funding
 from securo_wise.payload import account_id, number
 
 INTERBALANCE = "INTERBALANCE"
 AUTO_CONVERSION = "AUTO_CONVERSION"
 #: Activity types that move money between two of the person's own balances.
 MOVES = (INTERBALANCE, AUTO_CONVERSION)
+TRANSFER = "TRANSFER"
+
+
+def is_send(activity: Activity) -> bool:
+    """A transfer the person sent, for one amount: it may have been paid from outside Wise (D17)."""
+    return (activity.type == TRANSFER and activity.resource_type == TRANSFER and not activity.incoming
+            and not activity.paid_from and activity.resource_id.isdigit())
 
 
 def transaction_id(profile_id: Any, activity: Activity, suffix: str = "") -> str:
@@ -71,16 +80,16 @@ class Balances:
         return others[0]
 
 
-#: Every move between the person's own balances is described with this prefix,
-#: and the manifest's rule files those under Securo's Transfers category, which
-#: keeps them out of spending and income. Securo pairs a transfer only when
-#: both legs have the same amount, which a conversion's legs never do (D8).
+#: Every move between the person's own balances, and the money that arrives to
+#: pay a send from outside Wise (D17), is described with this prefix, and the
+#: manifest's rule files those under Securo's Transfers category, which keeps
+#: them out of spending and income. Securo pairs a transfer only when both legs
+#: have the same amount, which a conversion's legs never do (D8).
 OWN_BALANCES_PREFIX = "Wise: "
 
 
-#: The Securo tag (a hashtag in the notes) on a payment the person has to add by
-#: hand: they can filter for it, and the manifest's rule files it under the
-#: plugin's own Needs review category. The same in every language (D15).
+#: The manifest's rule files payments with this tag in the notes under
+#: Needs review. The same in every language (D15, D17).
 NEEDS_REVIEW_TAG = "#wise-needs-review"
 
 
@@ -117,8 +126,11 @@ def transaction_ids(profile_id: Any, activity: Activity) -> list[str]:
     return [transaction_id(profile_id, activity), transaction_id(profile_id, activity, ":in")]
 
 
-def transactions(activity: Activity, balances: Balances) -> list[tuple[str, dict[str, Any]]]:
-    """(account external id, contract transaction) pairs for one activity; none when it moved no money."""
+def transactions(activity: Activity, balances: Balances, funding: Funding | None = None) -> list[tuple[str, dict[str, Any]]]:
+    """(account external id, contract transaction) pairs for one activity; none when it moved no money.
+
+    A send keeps its full debit. Credit only the verified outside part (D17).
+    """
     if activity.status is None:
         return []
     if activity.paid_from:
@@ -126,15 +138,32 @@ def transactions(activity: Activity, balances: Balances) -> list[tuple[str, dict
     if activity.type in MOVES:
         return _move(activity, balances)
     moved = activity.balance_amount
+    if funding is not None and moved.currency not in balances.standard:
+        # No account for a pass-through or a review row. Leave unverified amounts uncached (D17).
+        if funding.external == moved.value or funding.reported_only_non_balance:
+            return []
     balance = balances.standard_for(moved.currency, activity)
     kind = "credit" if activity.incoming else "debit"
+    if funding and funding.external is None:
+        review = _record(transaction_id(balances.profile_id, activity), activity, 0, moved.currency, kind, activity.title)
+        review["notes"] = ("Wise's payment details could not be reconciled with this transfer. "
+                           f"Check the funding in Wise. This row stays at zero until verified. {NEEDS_REVIEW_TAG}")
+        return [(balances.account(balance), review)]
     record = _record(transaction_id(balances.profile_id, activity), activity, moved.value, moved.currency, kind, activity.title)
     fee = _fee(activity)
     if fee is not None:
         record["raw_data"]["fee"] = number(fee)
     if activity.paid is not None:  # a deposit's cost outside Wise, for reference (D16)
         record["raw_data"].update({"paid_amount": number(activity.paid.value), "paid_currency": activity.paid.currency})
-    return [(balances.account(balance), record)]
+    if not funding or not funding.external:
+        return [(balances.account(balance), record)]
+    words = listing(method.replace("_", " ").lower() for method in funding.methods)
+    arrived = _record(transaction_id(balances.profile_id, activity, ":in"), activity, funding.external, moved.currency, "credit",
+                      f"{OWN_BALANCES_PREFIX}added by {words}")
+    arrived["payee"] = None  # the person's own money, from their bank
+    for leg in (record, arrived):
+        leg["raw_data"]["paid_by"] = "+".join(funding.methods)
+    return [(balances.account(balance), arrived), (balances.account(balance), record)]
 
 
 def _needs_review(activity: Activity, balances: Balances) -> tuple[str, dict[str, Any]]:

@@ -20,8 +20,10 @@ activity again.
 - `pending`: transactions sent as pending, by external id, as
   `[account, type, currency, description]`, so one Wise cancels can be
   sent again as a posted zero (the contract has no way to delete) (D10).
-  A payment from several balances adds `"review"`, so its cancel says
-  there is nothing to add by hand (D15).
+  Rows marked for review add `"review"` so a cancellation can clear
+  the instruction to check them (D15, D17).
+- `paid_by`: by transfer id, the verified funding of posted sends (D17).
+  Once every profile is read, only the sends that read saw are kept.
 """
 from __future__ import annotations
 
@@ -30,9 +32,9 @@ from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any, Callable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from securo_wise import activity, mapping, payload
+from securo_wise import activity, funding, mapping, payload
 from securo_wise.client import API, Http, OutOfTime, WiseClient
-from securo_wise.errors import NeedsAuth, WiseError
+from securo_wise.errors import NeedsAuth, RateLimited, WiseError
 
 #: Wise tokens are short; anything this long is a paste gone wrong.
 MAX_TOKEN_LENGTH = 4096
@@ -97,12 +99,16 @@ class _Run:
         self.zone = zone
         self.profiles: dict[str, dict[str, Any]] = dict(state.get("profiles") or {})
         self.pending: dict[str, list] = dict(state.get("pending") or {})
+        self.paid_by: dict[str, dict[str, Any]] = dict(state.get("paid_by") or {})
+        self.sends: set[str] = set()  # the transfer ids this call came across
+        self.advanced = False  # a new verified answer or a completed backfill page can be saved
         self.records: dict[str, dict[str, dict[str, Any]]] = {}
         self.count = 0
         self.stopped = False  # out of time, or the reply is full
 
     def state(self) -> dict[str, Any]:
-        return {"profiles": self.profiles, "pending": self.pending}
+        paid_by = self.paid_by if self.stopped else {k: v for k, v in self.paid_by.items() if k in self.sends}
+        return {"profiles": self.profiles, "pending": self.pending, "paid_by": paid_by}
 
     def add(self, account_key: str, record: dict[str, Any]) -> None:
         records = self.records.setdefault(account_key, {})
@@ -112,20 +118,58 @@ class _Run:
         records[record["external_id"]] = record
         if record["status"] == "pending":
             sent = [account_key, record["type"], record["currency"], record["description"]]
-            if "notes" in record:  # a payment from several balances: its cancel has to say so (D15)
+            if mapping.NEEDS_REVIEW_TAG in record.get("notes", ""):
                 sent.append("review")
             self.pending[record["external_id"]] = sent
         else:
             self.pending.pop(record["external_id"], None)
 
-    def cancel(self, profile_id: Any, item: activity.Activity) -> None:
-        """An activity that moved no money: if it was sent as pending, send it again as a posted zero."""
-        for external_id in mapping.transaction_ids(profile_id, item):
-            sent = self.pending.pop(external_id, None)
-            if sent is None:
+    def funding_for(self, item: activity.Activity) -> funding.Funding | None:
+        """Look up each send. Only a posted, reconciled payment is final (D17)."""
+        key, source = item.resource_id, item.balance_amount
+        self.sends.add(key)
+        doubtful = (not funding.valid_amount(source.value) or
+                    (source.currency == item.primary.currency and source.value < item.primary.value))
+        if item.status == "posted" and not doubtful:
+            known = funding.cached(self.paid_by.get(key), key, source)
+            if known is not None:
+                return known
+        try:
+            payments = self.wise.get(f"/2026Q4/transfers/{key}/payments", optional=True)
+        except NeedsAuth as exc:
+            if exc.code != "sca_required":
+                raise
+            payments = None
+        except WiseError:  # one failed lookup mustn't lose the rest of the sync: as if Wise hid the answer
+            payments = None
+        result = funding.reconcile(payments, source, doubtful=doubtful)
+        if item.status == "posted" and result is not None and result.external is not None:
+            self.paid_by[key] = result.cache(key, source)
+            self.advanced = True
+        else:
+            self.paid_by.pop(key, None)
+        return result
+
+    def clear_missing(self, balances: mapping.Balances, item: activity.Activity, current: set[str],
+                      previous: dict[str, Any] | None) -> None:
+        """Omission leaves a synced row in Securo. Reverse a cancelled hold or removed funding credit."""
+        for external_id in mapping.transaction_ids(balances.profile_id, item):
+            if external_id in current:
                 continue
-            account_key, kind, currency, description, *marks = sent  # older states have no marks
-            self.records.setdefault(account_key, {})[external_id] = {
+            sent = self.pending.pop(external_id, None)
+            funding_credit = item.type == mapping.TRANSFER and external_id.endswith(":in")
+            if sent is not None:
+                account_key, kind, currency, description, *marks = sent  # older states have no marks
+            elif funding_credit and current and previous and previous.get("methods"):
+                # A corrected source total invalidated a posted send's earlier credit.
+                currency = previous.get("currency")
+                if not isinstance(currency, str) or currency not in balances.standard:
+                    continue
+                account_key = balances.account(balances.standard[currency])
+                kind, description, marks = "credit", f"{mapping.OWN_BALANCES_PREFIX}outside funding", []
+            else:
+                continue
+            zero = {
                 "external_id": external_id,
                 "description": f"{description} (cancelled)"[:500],
                 "amount": "0",
@@ -134,12 +178,22 @@ class _Run:
                 "type": kind,
                 "status": "posted",
                 "provider_category": item.type[:100] or None,
-                "payee": item.title[:200] or None,
+                "payee": None if funding_credit else item.title[:200] or None,
                 "raw_data": {"activity_type": item.type, "resource_type": item.resource_type, "cancelled": True},
             }
             if "review" in marks or item.paid_from:  # its notes asked for the parts by hand: none to add now (D15)
-                self.records[account_key][external_id]["notes"] = mapping.CANCELLED_REVIEW_NOTES
-            self.count += 1
+                zero["notes"] = mapping.CANCELLED_REVIEW_NOTES
+            self.add(account_key, zero)
+
+    def record(self, item: activity.Activity, balances: mapping.Balances) -> None:
+        send = mapping.is_send(item)
+        previous = self.paid_by.get(item.resource_id) if send else None
+        payment = self.funding_for(item) if send and item.status is not None else None
+        rows = mapping.transactions(item, balances, payment)
+        if item.status is None or send:
+            self.clear_missing(balances, item, {row["external_id"] for _, row in rows}, previous)
+        for account_key, record in rows:
+            self.add(account_key, record)
 
     def page(self, profile_id: Any, cursor: str | None, since: str | None) -> dict[str, Any]:
         """One page of the feed, or `OutOfTime` once the call's time or the reply's room runs out."""
@@ -150,6 +204,13 @@ class _Run:
         if not isinstance(page, dict) or not isinstance(page.get("activities"), list):
             raise WiseError("Wise answered /v1/profiles/{id}/activities with something this plugin doesn't know.")
         return page
+
+    def stop(self, key: str, started: str, cursor: str | None, backfilling: bool) -> None:
+        """End this call's reading at the page `cursor` names, to continue from it next time."""
+        self.stopped = True
+        if backfilling:
+            self.profiles[key] = {"started": started, **({"cursor": cursor} if cursor else {})}
+        # an incremental read keeps its `since`: the whole window again next time
 
     def read(self, profile: dict[str, Any], balances: list[dict[str, Any]]) -> None:
         """Read one profile's feed as far as this call allows, and record where it got to."""
@@ -167,23 +228,22 @@ class _Run:
         while True:
             try:
                 page = self.page(profile["id"], cursor, since)
+                resumed = False
+                for item in page["activities"]:
+                    self.record(activity.parse(item, self.zone), lookup)
+            except RateLimited:
+                if not self.advanced:  # replaying cached rows won't get any farther next time
+                    raise
+                return self.stop(key, started, cursor, backfilling)
             except OutOfTime:
-                self.stopped = True
-                if backfilling:  # continue from this page next time
-                    self.profiles[key] = {"started": started, **({"cursor": cursor} if cursor else {})}
-                return  # an incremental read keeps its `since`: the whole window again next time
+                return self.stop(key, started, cursor, backfilling)
             except WiseError:
                 if not resumed:
                     raise
                 cursor, resumed = None, False  # a saved cursor Wise no longer takes: read from the start
                 continue
-            resumed = False
-            for item in page["activities"]:
-                parsed = activity.parse(item, self.zone)
-                if parsed.status is None:
-                    self.cancel(profile["id"], parsed)
-                for account_key, record in mapping.transactions(parsed, lookup):
-                    self.add(account_key, record)
+            if backfilling:
+                self.advanced = True
             cursor = page.get("cursor")
             if not cursor:
                 self.profiles[key] = {"since": started}

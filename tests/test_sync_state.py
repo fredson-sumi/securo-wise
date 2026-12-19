@@ -69,7 +69,9 @@ def _deadline_after(page_marker: str):
 
 def test_a_long_history_continues_where_the_last_sync_stopped():
     http, clock, fake = _deadline_after("10000002/activities?size=100&nextCursor=page-2")
-    state, first, _ = run(paged(), http=http, clock=clock)
+    # How page 2's send was paid is already known, so the time runs out between pages (tests/test_paid_outside.py: within one).
+    previous, _, _ = run(load())
+    state, first, _ = run(paged(), {"paid_by": previous["paid_by"]}, http=http, clock=clock)
     assert state["profiles"]["10000002"] == {"started": "2026-11-18T12:00:00.000Z", "cursor": "page-3"}
 
     state, second, fake2 = run(paged(), state, now=LATER)

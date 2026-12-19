@@ -12,6 +12,12 @@ Each sync brings in, for **every profile your token can see**, personal and busi
 
 The first sync reads your whole history. A long one takes a few syncs, each continuing where the last stopped. Later syncs re-read the last 30 days, so a pending payment shows up as pending and is updated once Wise completes it. A pending payment Wise cancels drops to 0 and is marked "(cancelled)".
 
+For a send funded partly or entirely from outside Wise, the debit shows the full cost and the recipient. A separate credit under **Transfers** shows only the amount paid from outside Wise. For example, a send costing 100 BRL with 60 BRL paid by Pix reduces your Wise balance by 40 BRL.
+
+If Wise hides the payment details, returns an empty list or fails to answer, you may see only the debit until a later sync can verify the funding. If part of the send came from outside Wise and the amounts, currency or payment methods cannot be reconciled, look for a zero debit tagged `#wise-needs-review`. Check the send in Wise before adding anything manually. The plugin retries when the send appears again in the sync window.
+
+Checking how a send was paid takes one extra request to Wise per send, so the first sync of a long history makes many of them. Verified answers are remembered. Sends whose details are hidden, empty or unclear are asked about again on every sync for 30 days.
+
 Card payments carry the amount and the merchant's name. Wise doesn't give a token the merchant's category, location or the original foreign amount.
 
 When a balance is short, Wise can pay one card payment from several balances, and it doesn't tell a token how much came from each. Such a payment syncs with the merchant's name and an amount of 0, under the plugin's **Needs review** category and tagged `#wise-needs-review`; its notes say what was paid and from which balances. Find them by that category or tag, look each one up in Wise, and add each part as a transaction on its Wise balance: later syncs leave those alone.
@@ -56,7 +62,7 @@ Dates are the day Wise recorded each activity in your workspace's timezone, as S
 
 ## What it can reach
 
-- `api.wise.com`, to read your profiles, balances and activity
+- `api.wise.com`, to read your profiles, balances, activity and payments funding outgoing transfers
 
 It has no access to your Securo data: it hands the records back, and Securo writes them. Your token is stored encrypted by Securo and only passed to this plugin.
 

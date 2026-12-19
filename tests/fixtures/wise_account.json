@@ -51,5 +51,9 @@
     {"payIn": "BALANCE", "payOut": "BANK_TRANSFER", "sourceAmount": 1204.85, "targetAmount": 1200.0, "sourceCurrency": "USD", "targetCurrency": "USD", "fee": {"total": 4.85}}
   ]},
 
+  "/2026Q4/transfers/90000002/payments": [{"id": 1, "method": "BALANCE", "amount": 505.12, "currency": "USD"}],
+  "/2026Q4/transfers/90000003/payments": [{"id": 2, "method": "BALANCE", "amount": 1600, "currency": "USD"}],
+  "/2026Q4/transfers/90000004/payments": [{"id": 3, "method": "BALANCE", "amount": 1204.85, "currency": "USD"}],
+
   "/v3/spend/profiles/10000002/cards": {"_status": 403}
 }

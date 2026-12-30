@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from typing import Any, Iterable
 
+from securo_wise import i18n
 from securo_wise.activity import Activity
 from securo_wise.errors import WiseError
 from securo_wise.funding import Funding
@@ -54,7 +55,7 @@ class Balances:
     def standard_for(self, currency: str, activity: Activity) -> dict[str, Any]:
         balance = self.standard.get(currency)
         if balance is None:
-            raise WiseError(f"A Wise {activity.type} activity moved {currency}, but the profile has no {currency} balance.")
+            raise WiseError(i18n.text("errors.balance.noBalance", type=activity.type, currency=currency))
         return balance
 
     def named(self, name: str, activity: Activity) -> dict[str, Any]:
@@ -62,10 +63,8 @@ class Balances:
         jars = [b for b in self.jars if (b.get("name") or "").strip() == name]
         is_currency = name in self.standard
         if len(jars) + is_currency != 1:
-            raise WiseError(
-                f"A Wise {activity.type} activity names a balance ({len(jars)} Jars and "
-                f"{int(is_currency)} currency balances match its name) this plugin can't tell apart."
-            )
+            raise WiseError(i18n.text("errors.balance.ambiguousName", type=activity.type,
+                                      jars=len(jars), currencies=int(is_currency)))
         return jars[0] if jars else self.standard[name]
 
     def other_in_currency(self, balance: dict[str, Any], activity: Activity) -> dict[str, Any]:
@@ -73,10 +72,8 @@ class Balances:
         others = [b for b in [*self.standard.values(), *self.jars]
                   if b["currency"] == balance["currency"] and b["id"] != balance["id"]]
         if len(others) != 1:
-            raise WiseError(
-                f"A Wise {activity.type} activity moved money within {balance['currency']}, which has "
-                f"{len(others) + 1} balances: this plugin can't tell which one it came from."
-            )
+            raise WiseError(i18n.text("errors.balance.ambiguousSource", type=activity.type,
+                                      currency=balance["currency"], count=len(others) + 1))
         return others[0]
 
 
@@ -95,21 +92,24 @@ NEEDS_REVIEW_TAG = "#wise-needs-review"
 
 def _label(balance: dict[str, Any]) -> str:
     if balance.get("type") == "SAVINGS":
-        return f"{(balance.get('name') or 'Jar').strip()} Jar"
-    return f"{balance['currency']} balance"
+        name = balance.get("name") or i18n.text("transactions.descriptions.unnamedJar")
+        return i18n.text("transactions.descriptions.jar", name=name.strip())
+    return i18n.text("transactions.descriptions.currencyBalance", currency=balance["currency"])
 
 
 def own_balances_description(source: dict[str, Any], destination: dict[str, Any]) -> str:
     """"Wise: converted EUR to USD", "Wise: moved EUR balance to Holiday Jar"."""
     if source["currency"] != destination["currency"]:
-        return f"{OWN_BALANCES_PREFIX}converted {source['currency']} to {destination['currency']}"
-    return f"{OWN_BALANCES_PREFIX}moved {_label(source)} to {_label(destination)}"
+        return OWN_BALANCES_PREFIX + i18n.text("transactions.descriptions.converted",
+                                               source=source["currency"], destination=destination["currency"])
+    return OWN_BALANCES_PREFIX + i18n.text("transactions.descriptions.moved",
+                                           source=_label(source), destination=_label(destination))
 
 
 def _record(external_id: str, activity: Activity, value, currency: str, kind: str, description: str) -> dict[str, Any]:
     return {
         "external_id": external_id,
-        "description": (description or activity.type or "Wise")[:500],
+        "description": (description or activity.type or i18n.text("transactions.descriptions.unnamed"))[:500],
         "amount": number(value),
         "currency": currency,
         "date": activity.day.isoformat(),
@@ -146,8 +146,7 @@ def transactions(activity: Activity, balances: Balances, funding: Funding | None
     kind = "credit" if activity.incoming else "debit"
     if funding and funding.external is None:
         review = _record(transaction_id(balances.profile_id, activity), activity, 0, moved.currency, kind, activity.title)
-        review["notes"] = ("Wise's payment details could not be reconciled with this transfer. "
-                           f"Check the funding in Wise. This row stays at zero until verified. {NEEDS_REVIEW_TAG}")
+        review["notes"] = i18n.text("transactions.notes.sendDoesNotAddUp", tag=NEEDS_REVIEW_TAG)
         return [(balances.account(balance), review)]
     record = _record(transaction_id(balances.profile_id, activity), activity, moved.value, moved.currency, kind, activity.title)
     fee = _fee(activity)
@@ -159,7 +158,7 @@ def transactions(activity: Activity, balances: Balances, funding: Funding | None
         return [(balances.account(balance), record)]
     words = listing(method.replace("_", " ").lower() for method in funding.methods)
     arrived = _record(transaction_id(balances.profile_id, activity, ":in"), activity, funding.external, moved.currency, "credit",
-                      f"{OWN_BALANCES_PREFIX}added by {words}")
+                      OWN_BALANCES_PREFIX + i18n.text("transactions.descriptions.addedBy", methods=words))
     arrived["payee"] = None  # the person's own money, from their bank
     for leg in (record, arrived):
         leg["raw_data"]["paid_by"] = "+".join(funding.methods)
@@ -188,7 +187,9 @@ def _needs_review(activity: Activity, balances: Balances) -> tuple[str, dict[str
 def listing(items: Iterable[str]) -> str:
     """"USD", "USD and NZD", "USD, NZD and EUR"."""
     items = list(items)
-    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
+    if len(items) == 1:
+        return items[0]
+    return i18n.text("transactions.list", items=", ".join(items[:-1]), last=items[-1])
 
 
 def review_notes(activity: Activity) -> str:
@@ -196,23 +197,12 @@ def review_notes(activity: Activity) -> str:
 
     A pending one may still be cancelled, so it says to wait before adding the parts.
     """
-    paid = f"{number(activity.primary.value)} {activity.primary.currency}"
-    balances = f"{listing(activity.paid_from)} balances"
-    pending = activity.status == "pending"
-    if activity.incoming:
-        moved = f"{'is returning' if pending else 'returned'} this {paid} to your {balances}"
-        part = f"{'goes' if pending else 'went'} to each"
+    if activity.status == "pending":
+        key = "transactions.notes.returningToSeveral" if activity.incoming else "transactions.notes.payingFromSeveral"
     else:
-        moved = f"{'is paying' if pending else 'paid'} this {paid} from your {balances}"
-        part = f"{'comes' if pending else 'came'} from each"
-    todo = ("Once Wise completes it, add each part by hand on its Wise balance" if pending
-            else "Add each part by hand on its Wise balance")
-    return f"Wise {moved} and doesn't say how much {part}. {todo}; this row stays at 0. {NEEDS_REVIEW_TAG}"
-
-
-#: The notes of a payment from several balances that Wise cancelled (D15). Without
-#: the tag: there is nothing left to add. Securo keeps the category it already has.
-CANCELLED_REVIEW_NOTES = "Wise cancelled this payment, so there's nothing to add by hand."
+        key = "transactions.notes.returnedToSeveral" if activity.incoming else "transactions.notes.paidFromSeveral"
+    return i18n.text(key, amount=f"{number(activity.primary.value)} {activity.primary.currency}",
+                     balances=listing(activity.paid_from), tag=NEEDS_REVIEW_TAG)
 
 
 def _fee(activity: Activity):
@@ -230,13 +220,13 @@ def _fee(activity: Activity):
 
 def _move(activity: Activity, balances: Balances) -> list[tuple[str, dict[str, Any]]]:
     if activity.incoming:
-        raise WiseError(f"A Wise {activity.type} activity came marked as incoming, which this plugin hasn't seen.")
+        raise WiseError(i18n.text("errors.balance.incomingMove", type=activity.type))
     name = activity.title.removeprefix("To ").strip()
     if name == activity.title:
-        raise WiseError(f"A Wise {activity.type} activity has a title this plugin doesn't know.")
+        raise WiseError(i18n.text("errors.balance.unknownTitle", type=activity.type))
     destination = balances.named(name, activity)
     if activity.primary.currency != destination["currency"]:
-        raise WiseError(f"A Wise {activity.type} activity arrived in a currency other than its destination's.")
+        raise WiseError(i18n.text("errors.balance.wrongCurrency", type=activity.type))
     if activity.secondary is not None and activity.secondary.currency != activity.primary.currency:
         source = balances.standard_for(activity.secondary.currency, activity)  # a conversion
     else:

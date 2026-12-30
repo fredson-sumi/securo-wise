@@ -12,6 +12,7 @@ from datetime import date, datetime, timezone, tzinfo
 from decimal import Decimal
 from typing import Any
 
+from securo_wise import i18n
 from securo_wise.errors import WiseError
 
 _TAG = re.compile(r"</?[a-z]+>")
@@ -73,7 +74,7 @@ def parse_amount(text: str) -> tuple[Amount, bool]:
     bare = _TAG.sub("", text).strip()
     match = _AMOUNT.fullmatch(bare)
     if match is None or bool(match.group("sign")) != incoming:
-        raise WiseError(f"Wise sent an amount in a format this plugin doesn't know: {masked(text)!r}.")
+        raise WiseError(i18n.text("errors.activity.unknownAmount", format=repr(masked(text))))
     return Amount(Decimal(match.group("number").replace(",", "")), match.group("currency")), incoming
 
 
@@ -86,12 +87,12 @@ def parse(item: dict[str, Any], zone: tzinfo = timezone.utc) -> Activity:
     """One feed item, dated by its calendar day in `zone`, the workspace's timezone (D12)."""
     status_text = str(item.get("status") or "")
     if status_text not in STATUS:
-        raise WiseError(f"Wise sent an activity with a status this plugin doesn't know: {status_text!r}.")
+        raise WiseError(i18n.text("errors.activity.unknownStatus", status=repr(status_text)))
     created = str(item.get("createdOn") or "")  # a UTC timestamp
     try:
         moment = datetime.fromisoformat(created.replace("Z", "+00:00"))
     except ValueError:
-        raise WiseError(f"Wise sent an activity date this plugin doesn't know: {masked(created)!r}.") from None
+        raise WiseError(i18n.text("errors.activity.unknownDate", format=repr(masked(created)))) from None
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
     day = moment.astimezone(zone).date()
@@ -110,7 +111,7 @@ def parse(item: dict[str, Any], zone: tzinfo = timezone.utc) -> Activity:
             paid = secondary
             secondary = None
         elif secondary_in != incoming:
-            raise WiseError(f"Wise sent an activity whose two amounts disagree on direction: {masked(secondary_text)!r}.")
+            raise WiseError(i18n.text("errors.activity.directionsDisagree", format=repr(masked(secondary_text))))
     resource = item.get("resource") or {}
     return Activity(
         id=str(item["id"]),

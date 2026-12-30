@@ -7,6 +7,8 @@ other exception is a failure Securo retries with backoff.
 """
 from __future__ import annotations
 
+from securo_wise import i18n
+
 HELP_URL = "https://wise.com/your-account/integrations-and-tools/api-tokens"
 
 
@@ -14,7 +16,7 @@ class NeedsAuth(Exception):
     """The token is missing, wrong or revoked, or Wise wants something only the person can give."""
 
     def __init__(self, message: str, *, code: str = "credentials_invalid") -> None:
-        super().__init__(f"{message} API tokens: {HELP_URL}")
+        super().__init__(i18n.text("errors.needsAuth.withHelp", message=message, url=HELP_URL))
         self.code = code
 
 

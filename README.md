@@ -22,6 +22,8 @@ Card payments carry the amount and the merchant's name. Wise doesn't give a toke
 
 When a balance is short, Wise can pay one card payment from several balances, and it doesn't tell a token how much came from each. Such a payment syncs with the merchant's name and an amount of 0, under the plugin's **Needs review** category and tagged `#wise-needs-review`; its notes say what was paid and from which balances. Find them by that category or tag, look each one up in Wise, and add each part as a transaction on its Wise balance: later syncs leave those alone.
 
+Securo notifies you once about each payment tagged `#wise-needs-review`, after Wise completes it, and the notification opens the transaction. Payments more than 30 days old when you connect share a single notification for each profile, once its history is read. If more than 20 recent ones need a check, the newest get their own and the rest share one. If you update from 0.5.0 or earlier, you hear about payments from the last 30 days; find older ones by the category or tag. To stop these, turn off **Payment to review** in Securo's notification preferences.
+
 ## Who can use it
 
 Wise lets you create an API token only from a **Wise business account**. That token also reads your personal profile. Without a business account:
@@ -50,7 +52,7 @@ The plugin can't read Wise's balance statements either way: outside the US, Cana
 
 ## Set up Securo
 
-Your Securo instance needs plugins with code turned on (`PLUGINS_ENABLED=true` and the `plugins` Compose profile), Securo **0.26.0 or later**. See [Securo's plugin docs](https://docs.usesecuro.com/docs/features/plugins).
+Your Securo instance needs plugins with code turned on (`PLUGINS_ENABLED=true` and the `plugins` Compose profile), Securo **0.30.0 or later** (an older Securo is offered the plugin's 0.5.0). See [Securo's plugin docs](https://docs.usesecuro.com/docs/features/plugins).
 
 1. As the workspace owner, install **Wise** from the plugin catalog.
 2. On **Accounts**, click **+ Connect Bank**, pick **Wise API token** under "From your plugins", and paste the token.
@@ -72,7 +74,7 @@ It has no access to your Securo data: it hands the records back, and Securo writ
 uv run --python 3.14 --group dev pytest -q
 ```
 
-The plugin itself uses only the Python standard library. [DESIGN.md](DESIGN.md) explains its decisions and [docs/wise-api.md](docs/wise-api.md) what Wise's API returns. Two scripts help look at real data without copying it into the repo:
+The plugin itself uses only the Python standard library. [DESIGN.md](DESIGN.md) explains its decisions and [docs/wise-api.md](docs/wise-api.md) what Wise's API returns. The texts are in `securo_wise/locales/`, one JSON file per language. Notifications are shown in each person's language; to add one, copy `pt-BR.json` to its code (such as `es.json` or `es-MX.json`) and translate it. Transaction descriptions, notes and errors are in English only, in `en.json`. Two scripts help look at real data without copying it into the repo:
 
 - `scripts/sample.py` writes a redacted sample of what Wise returns for a token (digits become 9, names become X). It refuses to write inside the repo.
 - `scripts/sandbox.py` creates test activity in a Wise sandbox account (`api.wise-sandbox.com`, fake money). It needs a full-access sandbox token.

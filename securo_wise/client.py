@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Callable
 
-from securo_wise import __version__
+from securo_wise import __version__, i18n
 from securo_wise.errors import NeedsAuth, RateLimited, WiseError, WiseUnavailable
 
 API = "https://api.wise.com"
@@ -68,7 +68,7 @@ def urllib_http(url: str, headers: dict[str, str], timeout: float) -> Response:
         body = exc.read(64 * 1024)
         exc.close()
     if len(body) > MAX_RESPONSE_BYTES:
-        raise WiseError("Wise sent a response larger than 10 MB.")
+        raise WiseError(i18n.text("errors.request.tooLarge"))
     return Response(status, {k.lower(): v for k, v in response_headers.items()}, body)
 
 
@@ -139,9 +139,9 @@ class WiseClient:
         try:
             response = self._http(f"{self._api}{path}{query}", headers, timeout)
         except TimeoutError:
-            raise WiseUnavailable(f"Wise didn't answer in time ({where}).") from None
+            raise WiseUnavailable(i18n.text("errors.request.timeout", where=where)) from None
         except OSError as exc:
-            raise WiseUnavailable(f"Couldn't reach Wise ({where}): {type(exc).__name__}.") from None
+            raise WiseUnavailable(i18n.text("errors.request.unreachable", where=where, error=type(exc).__name__)) from None
         return self._decode(response, where, optional)
 
     def _decode(self, response: Response, where: str, optional: bool) -> Any:
@@ -150,26 +150,24 @@ class WiseClient:
             code = _error_code(response.body).replace(self._token, "***")
         detail = f" ({code})" if code else ""
         if status == 401:
-            raise NeedsAuth(f"Wise refused the API token{detail}: it may be revoked or mistyped.", code="token_refused")
+            raise NeedsAuth(i18n.text("errors.needsAuth.tokenRefused", detail=detail), code="token_refused")
         if status == 403 and response.headers.get("x-2fa-approval"):
-            raise NeedsAuth(
-                f"Wise asks for extra verification (SCA) to read {where}, which an API token can't give.",
-                code="sca_required",
-            )
+            raise NeedsAuth(i18n.text("errors.needsAuth.scaRequired", where=where), code="sca_required")
         if status in (403, 404) and optional:
             return None
         if status == 403:
-            raise NeedsAuth(f"Wise didn't let this token read {where}{detail}.", code="forbidden")
+            raise NeedsAuth(i18n.text("errors.needsAuth.forbidden", where=where, detail=detail), code="forbidden")
         if status == 429:
             wait = response.headers.get("retry-after", "")
-            after = f" Wise asked to wait {wait} s." if wait.isdigit() else ""
-            raise RateLimited(f"Wise is limiting requests ({where}).{after}")
+            if wait.isdigit():
+                raise RateLimited(i18n.text("errors.request.rateLimitedWait", where=where, seconds=wait))
+            raise RateLimited(i18n.text("errors.request.rateLimited", where=where))
         if status >= 500:
-            raise WiseUnavailable(f"Wise had a problem answering {where} (HTTP {status}).")
+            raise WiseUnavailable(i18n.text("errors.request.serverError", where=where, status=status))
         if status >= 300:
-            raise WiseError(f"Wise answered {where} with HTTP {status}{detail}.")
+            raise WiseError(i18n.text("errors.request.unexpectedStatus", where=where, status=status, detail=detail))
         try:
             # Decimals, not floats: amounts are money, and a float loses cents on the way.
             return json.loads(response.body, parse_float=Decimal)
         except ValueError:
-            raise WiseError(f"Wise answered {where} with something that isn't JSON.") from None
+            raise WiseError(i18n.text("errors.request.notJson", where=where)) from None

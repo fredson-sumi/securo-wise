@@ -8,7 +8,7 @@
   "version": "0.5.0",
   "repository": "https://github.com/fredson-sumi/securo-wise",
   "license": "MIT",
-  "min_securo_version": "0.26.0",
+  "min_securo_version": "0.30.0",
   "runtime": { "entrypoint": "securo_wise.plugin:plugin" },
   "network": [
     {
@@ -58,6 +58,17 @@
         "name": { "en": "Needs review", "pt-BR": "Revisar" },
         "icon": "circle-help",
         "color": "#D97706"
+      }
+    ],
+    "notifications": [
+      {
+        "key": "needs-review",
+        "name": { "en": "Payment to review", "pt-BR": "Pagamento para revisar" },
+        "description": {
+          "en": "When Wise doesn't say enough about a payment to record its amount, so you need to check it.",
+          "pt-BR": "Quando a Wise não informa o suficiente sobre um pagamento para registrar o valor, e você precisa conferir."
+        },
+        "mode": "event"
       }
     ]
   },

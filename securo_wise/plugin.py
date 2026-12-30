@@ -4,19 +4,23 @@
 - `context.securo["timezone"]`: the IANA name of the workspace's timezone,
   which dates each transaction (D12)
 
-`sync` returns `{"state": ..., "data": ...}`: `data` holds the records for
-Securo to write as a connected bank. Securo keeps the returned `state` only
-once it has written the records, so a sync that fails reads the same
-activity again.
+`sync` returns `{"state": ..., "data": ..., "notifications": ...}`: `data`
+holds the records for Securo to write as a connected bank, and
+`notifications` the payments the person has to check (D18). Securo keeps the
+returned `state` only once it has written the records, so a sync that fails
+reads the same activity again.
 
 `params["state"]` is what the last sync returned (`{}` the first time) (D11):
 
 - `profiles[<id>]`, one per Wise profile:
   - while its history is first read: `started` (when that began) and
-    `cursor` (the feed page to continue from; absent means the start);
+    `cursor` (the feed page to continue from; absent means the start), and
+    `old_reviews` once it came across an older payment to review (D18);
   - once read to the end: `since`, the time of the last complete read.
     Later syncs re-read the feed from `since` less `OVERLAP`, which is
     how pending activity that completed or was cancelled is seen again.
+    `tell_old_until`: until when to return the notification about those
+    older payments (D18).
 - `pending`: transactions sent as pending, by external id, as
   `[account, type, currency, description]`, so one Wise cancels can be
   sent again as a posted zero (the contract has no way to delete) (D10).
@@ -28,11 +32,11 @@ activity again.
 from __future__ import annotations
 
 import time
-from datetime import datetime, timedelta, timezone, tzinfo
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from typing import Any, Callable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from securo_wise import activity, funding, mapping, payload
+from securo_wise import activity, funding, i18n, mapping, notices, payload
 from securo_wise.client import API, Http, OutOfTime, WiseClient
 from securo_wise.errors import NeedsAuth, RateLimited, WiseError
 
@@ -52,9 +56,9 @@ def token(context: Any) -> str:
     """The token from the connection's secrets, or `NeedsAuth` saying what is wrong with it."""
     value = str((getattr(context, "secrets", None) or {}).get("token") or "").strip()
     if not value:
-        raise NeedsAuth("The Wise API token is missing.")  # the only credential (D1)
+        raise NeedsAuth(i18n.text("errors.needsAuth.tokenMissing"))  # the only credential (D1)
     if len(value) > MAX_TOKEN_LENGTH or any(ch.isspace() for ch in value):
-        raise NeedsAuth("That doesn't look like a Wise API token: paste the token alone.")
+        raise NeedsAuth(i18n.text("errors.needsAuth.notAToken"))
     return value
 
 
@@ -73,7 +77,7 @@ def profiles_with_balances(wise: WiseClient) -> list[tuple[dict[str, Any], list[
     """Every profile the token can see, each with its balances."""
     profiles = wise.get("/v2/profiles")
     if not isinstance(profiles, list):
-        raise WiseError("Wise answered /v2/profiles with something other than a list.")
+        raise WiseError(i18n.text("errors.request.notAList", where="/v2/profiles"))
     result = []
     for profile in profiles:
         # Hidden balances too: closing a currency in Wise only hides its balance,
@@ -81,13 +85,17 @@ def profiles_with_balances(wise: WiseClient) -> list[tuple[dict[str, Any], list[
         balances = wise.get(f"/v4/profiles/{profile['id']}/balances",
                             {"types": BALANCE_TYPES, "includeHidden": "true"})
         if not isinstance(balances, list):
-            raise WiseError("Wise answered /v4/profiles/{id}/balances with something other than a list.")
+            raise WiseError(i18n.text("errors.request.notAList", where="/v4/profiles/{id}/balances"))
         result.append((profile, balances))
     return result
 
 
 def _iso(moment: datetime) -> str:
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def _moment(iso: str) -> datetime:
+    return datetime.fromisoformat(iso.replace("Z", "+00:00"))
 
 
 class _Run:
@@ -103,12 +111,34 @@ class _Run:
         self.sends: set[str] = set()  # the transfer ids this call came across
         self.advanced = False  # a new verified answer or a completed backfill page can be saved
         self.records: dict[str, dict[str, dict[str, Any]]] = {}
+        self.reviews: dict[str, tuple[date, dict[str, Any]]] = {}  # by external id, with the payment's day
+        self.old_reviews = False  # the profile's first read came across one too old to tell on its own
+        self.histories: list[dict[str, Any]] = []  # one for each profile with such payments
         self.count = 0
         self.stopped = False  # out of time, or the reply is full
 
     def state(self) -> dict[str, Any]:
         paid_by = self.paid_by if self.stopped else {k: v for k, v in self.paid_by.items() if k in self.sends}
         return {"profiles": self.profiles, "pending": self.pending, "paid_by": paid_by}
+
+    def notifications(self) -> list[dict[str, Any]]:
+        """Newest first. Securo takes 20: what is past them shares one (D18)."""
+        recent = sorted(self.reviews.values(), key=lambda told: told[0], reverse=True)
+        room = max(notices.MAX_PER_CALL - len(self.histories), 1)
+        more = []
+        if len(recent) > room:
+            recent, left_out = recent[:room - 1], recent[room - 1:]
+            more = [notices.more(left_out[0][0])]
+        return self.histories + [notice for _, notice in recent] + more
+
+    def notify(self, item: activity.Activity, record: dict[str, Any], old_before: date | None) -> None:
+        """Tell about a payment to review once Wise completes it: a pending one may still be cancelled (D18)."""
+        if record["status"] != "posted" or mapping.NEEDS_REVIEW_TAG not in record.get("notes", ""):
+            return
+        if old_before is not None and item.day < old_before:
+            self.old_reviews = True
+        else:
+            self.reviews[record["external_id"]] = (item.day, notices.needs_review(item, record))
 
     def add(self, account_key: str, record: dict[str, Any]) -> None:
         records = self.records.setdefault(account_key, {})
@@ -166,12 +196,13 @@ class _Run:
                 if not isinstance(currency, str) or currency not in balances.standard:
                     continue
                 account_key = balances.account(balances.standard[currency])
-                kind, description, marks = "credit", f"{mapping.OWN_BALANCES_PREFIX}outside funding", []
+                kind, marks = "credit", []
+                description = mapping.OWN_BALANCES_PREFIX + i18n.text("transactions.descriptions.outsideFunding")
             else:
                 continue
             zero = {
                 "external_id": external_id,
-                "description": f"{description} (cancelled)"[:500],
+                "description": i18n.text("transactions.descriptions.cancelled", description=description)[:500],
                 "amount": "0",
                 "currency": currency,
                 "date": item.day.isoformat(),
@@ -182,10 +213,11 @@ class _Run:
                 "raw_data": {"activity_type": item.type, "resource_type": item.resource_type, "cancelled": True},
             }
             if "review" in marks or item.paid_from:  # its notes asked for the parts by hand: none to add now (D15)
-                zero["notes"] = mapping.CANCELLED_REVIEW_NOTES
+                # Without the tag. Securo keeps the category it already has.
+                zero["notes"] = i18n.text("transactions.notes.cancelled")
             self.add(account_key, zero)
 
-    def record(self, item: activity.Activity, balances: mapping.Balances) -> None:
+    def record(self, item: activity.Activity, balances: mapping.Balances, old_before: date | None) -> None:
         send = mapping.is_send(item)
         previous = self.paid_by.get(item.resource_id) if send else None
         payment = self.funding_for(item) if send and item.status is not None else None
@@ -194,6 +226,7 @@ class _Run:
             self.clear_missing(balances, item, {row["external_id"] for _, row in rows}, previous)
         for account_key, record in rows:
             self.add(account_key, record)
+            self.notify(item, record, old_before)
 
     def page(self, profile_id: Any, cursor: str | None, since: str | None) -> dict[str, Any]:
         """One page of the feed, or `OutOfTime` once the call's time or the reply's room runs out."""
@@ -202,14 +235,15 @@ class _Run:
         page = self.wise.get(f"/v1/profiles/{profile_id}/activities",
                              {"size": ACTIVITY_PAGE, "since": since, "nextCursor": cursor})
         if not isinstance(page, dict) or not isinstance(page.get("activities"), list):
-            raise WiseError("Wise answered /v1/profiles/{id}/activities with something this plugin doesn't know.")
+            raise WiseError(i18n.text("errors.request.unknownAnswer", where="/v1/profiles/{id}/activities"))
         return page
 
     def stop(self, key: str, started: str, cursor: str | None, backfilling: bool) -> None:
         """End this call's reading at the page `cursor` names, to continue from it next time."""
         self.stopped = True
         if backfilling:
-            self.profiles[key] = {"started": started, **({"cursor": cursor} if cursor else {})}
+            self.profiles[key] = {"started": started, **({"cursor": cursor} if cursor else {}),
+                                  **({"old_reviews": True} if self.old_reviews else {})}
         # an incremental read keeps its `since`: the whole window again next time
 
     def read(self, profile: dict[str, Any], balances: list[dict[str, Any]]) -> None:
@@ -218,19 +252,23 @@ class _Run:
         lookup = mapping.Balances(profile["id"], balances)
         progress = dict(self.profiles.get(key) or {})
         backfilling = "since" not in progress
+        self.old_reviews = bool(progress.get("old_reviews"))
+        old_before = None  # only the first read tells older payments as one
         if backfilling:
             started = progress.get("started") or _iso(self.now)
             cursor, since = progress.get("cursor"), None
+            # Not `now`: the next sync re-reads from here, and would tell again what was old by then.
+            old_before = (_moment(started) - OVERLAP).astimezone(self.zone).date()
         else:
             started = _iso(self.now)
-            cursor, since = None, _iso(datetime.fromisoformat(progress["since"].replace("Z", "+00:00")) - OVERLAP)
+            cursor, since = None, _iso(_moment(progress["since"]) - OVERLAP)
         resumed = cursor is not None
         while True:
             try:
                 page = self.page(profile["id"], cursor, since)
                 resumed = False
                 for item in page["activities"]:
-                    self.record(activity.parse(item, self.zone), lookup)
+                    self.record(activity.parse(item, self.zone), lookup, old_before)
             except RateLimited:
                 if not self.advanced:  # replaying cached rows won't get any farther next time
                     raise
@@ -247,6 +285,11 @@ class _Run:
             cursor = page.get("cursor")
             if not cursor:
                 self.profiles[key] = {"since": started}
+                # Returned for as long as a payment is re-read, in case Securo couldn't store it.
+                until = _iso(self.now + OVERLAP) if self.old_reviews else progress.get("tell_old_until")
+                if until and until > _iso(self.now):
+                    self.profiles[key]["tell_old_until"] = until
+                    self.histories.append(notices.history(profile))
                 return
 
 
@@ -277,7 +320,8 @@ class Wise:
                 break  # the next sync continues with this profile
             run.read(profile, balances)
         transactions = {key: list(records.values()) for key, records in run.records.items()}
-        return {"state": run.state(), "data": payload.build(profiles, transactions)}
+        return {"state": run.state(), "data": payload.build(profiles, transactions),
+                "notifications": run.notifications()}
 
 
 plugin = Wise()

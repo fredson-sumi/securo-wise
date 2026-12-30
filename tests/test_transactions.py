@@ -323,6 +323,15 @@ def test_money_returned_to_several_balances_is_a_credit_worded_as_a_return():
     )
 
 
+def test_money_on_its_way_back_to_several_balances_says_to_wait():
+    note = _split_note(sync(_with_split_payment(primaryAmount="<positive>+ 20 EUR</positive>", status="IN_PROGRESS",
+                                                secondaryAmount="<positive>USD, EUR</positive>")))
+    assert note["notes"] == (
+        "Wise is returning this 20 EUR to your USD and EUR balances and doesn't say how much goes to each. "
+        "Once Wise completes it, add each part by hand on its Wise balance; this row stays at 0. #wise-needs-review"
+    )
+
+
 def test_three_balances_read_as_a_list():
     note = _split_note(sync(_with_split_payment(secondaryAmount="USD, BRL, EUR")))
     assert note["notes"].startswith("Wise paid this 20 EUR from your USD, BRL and EUR balances ")

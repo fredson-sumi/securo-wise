@@ -33,9 +33,14 @@ def account_id(profile_id: int | str, balance_id: int | str) -> str:
     return f"wise:{profile_id}:{balance_id}"
 
 
+def profile_label(profile: dict[str, Any]) -> str:
+    """"Wise" or "Wise Business"."""
+    return _PROFILE_LABEL.get(str(profile.get("type")), "Wise")
+
+
 def account_name(profile: dict[str, Any], balance: dict[str, Any]) -> str:
     """"Wise USD", "Wise Business EUR", or a Jar's own name: "Wise Jar: Holiday (EUR)"."""
-    label = _PROFILE_LABEL.get(str(profile.get("type")), "Wise")
+    label = profile_label(profile)
     currency = balance["currency"]
     if balance.get("type") == "SAVINGS":
         name = str(balance.get("name") or "").strip() or "Jar"

@@ -1,0 +1,69 @@
+{
+  "errors": {
+    "needsAuth": {
+      "withHelp": "{{message}} API tokens: {{url}}",
+      "tokenMissing": "The Wise API token is missing.",
+      "notAToken": "That doesn't look like a Wise API token: paste the token alone.",
+      "tokenRefused": "Wise refused the API token{{detail}}: it may be revoked or mistyped.",
+      "scaRequired": "Wise asks for extra verification (SCA) to read {{where}}, which an API token can't give.",
+      "forbidden": "Wise didn't let this token read {{where}}{{detail}}."
+    },
+    "request": {
+      "tooLarge": "Wise sent a response larger than 10 MB.",
+      "timeout": "Wise didn't answer in time ({{where}}).",
+      "unreachable": "Couldn't reach Wise ({{where}}): {{error}}.",
+      "rateLimited": "Wise is limiting requests ({{where}}).",
+      "rateLimitedWait": "Wise is limiting requests ({{where}}). Wise asked to wait {{seconds}} s.",
+      "serverError": "Wise had a problem answering {{where}} (HTTP {{status}}).",
+      "unexpectedStatus": "Wise answered {{where}} with HTTP {{status}}{{detail}}.",
+      "notJson": "Wise answered {{where}} with something that isn't JSON.",
+      "notAList": "Wise answered {{where}} with something other than a list.",
+      "unknownAnswer": "Wise answered {{where}} with something this plugin doesn't know."
+    },
+    "activity": {
+      "unknownAmount": "Wise sent an amount in a format this plugin doesn't know: {{format}}.",
+      "unknownStatus": "Wise sent an activity with a status this plugin doesn't know: {{status}}.",
+      "unknownDate": "Wise sent an activity date this plugin doesn't know: {{format}}.",
+      "directionsDisagree": "Wise sent an activity whose two amounts disagree on direction: {{format}}."
+    },
+    "balance": {
+      "noBalance": "A Wise {{type}} activity moved {{currency}}, but the profile has no {{currency}} balance.",
+      "ambiguousName": "A Wise {{type}} activity names a balance ({{jars}} Jars and {{currencies}} currency balances match its name) this plugin can't tell apart.",
+      "ambiguousSource": "A Wise {{type}} activity moved money within {{currency}}, which has {{count}} balances: this plugin can't tell which one it came from.",
+      "incomingMove": "A Wise {{type}} activity came marked as incoming, which this plugin hasn't seen.",
+      "unknownTitle": "A Wise {{type}} activity has a title this plugin doesn't know.",
+      "wrongCurrency": "A Wise {{type}} activity arrived in a currency other than its destination's."
+    }
+  },
+  "transactions": {
+    "descriptions": {
+      "unnamed": "Wise",
+      "converted": "converted {{source}} to {{destination}}",
+      "moved": "moved {{source}} to {{destination}}",
+      "currencyBalance": "{{currency}} balance",
+      "jar": "{{name}} Jar",
+      "unnamedJar": "Jar",
+      "addedBy": "added by {{methods}}",
+      "outsideFunding": "outside funding",
+      "cancelled": "{{description}} (cancelled)"
+    },
+    "notes": {
+      "paidFromSeveral": "Wise paid this {{amount}} from your {{balances}} balances and doesn't say how much came from each. Add each part by hand on its Wise balance; this row stays at 0. {{tag}}",
+      "payingFromSeveral": "Wise is paying this {{amount}} from your {{balances}} balances and doesn't say how much comes from each. Once Wise completes it, add each part by hand on its Wise balance; this row stays at 0. {{tag}}",
+      "returnedToSeveral": "Wise returned this {{amount}} to your {{balances}} balances and doesn't say how much went to each. Add each part by hand on its Wise balance; this row stays at 0. {{tag}}",
+      "returningToSeveral": "Wise is returning this {{amount}} to your {{balances}} balances and doesn't say how much goes to each. Once Wise completes it, add each part by hand on its Wise balance; this row stays at 0. {{tag}}",
+      "sendDoesNotAddUp": "Wise's payment details could not be reconciled with this transfer. Check the funding in Wise. This row stays at zero until verified. {{tag}}",
+      "cancelled": "Wise cancelled this payment, so there's nothing to add by hand."
+    },
+    "list": "{{items}} and {{last}}"
+  },
+  "notifications": {
+    "needsReview": {
+      "paidFromSeveral": "Wise paid {{name}} from several balances and doesn't say how much came from each. Add each part by hand on its Wise balance.",
+      "returnedToSeveral": "Wise returned money from {{name}} to several balances and doesn't say how much went to each. Add each part by hand on its Wise balance.",
+      "sendDoesNotAddUp": "Wise's details of how your transfer to {{name}} was paid don't add up, so it's recorded as 0. Check it in Wise.",
+      "history": "Some older payments in your {{account}} history need a check. To find them, clear the date filter on Transactions and search for {{tag}}.",
+      "more": "More Wise payments need a check than Securo can list here. To find them, clear the date filter on Transactions and search for {{tag}}."
+    }
+  }
+}

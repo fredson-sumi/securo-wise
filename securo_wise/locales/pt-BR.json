@@ -1,0 +1,11 @@
+{
+  "notifications": {
+    "needsReview": {
+      "paidFromSeveral": "A Wise pagou {{name}} com vários saldos e não informa quanto saiu de cada um. Adicione cada parte manualmente no saldo correspondente.",
+      "returnedToSeveral": "A Wise devolveu dinheiro de {{name}} para vários saldos e não informa quanto foi para cada um. Adicione cada parte manualmente no saldo correspondente.",
+      "sendDoesNotAddUp": "Os dados da Wise sobre como sua transferência para {{name}} foi paga não batem, então ela foi registrada com valor 0. Confira na Wise.",
+      "history": "Alguns pagamentos antigos do seu histórico da {{account}} precisam ser conferidos. Para encontrá-los, limpe o filtro de datas em Transações e busque por {{tag}}.",
+      "more": "Há mais pagamentos da Wise para conferir do que o Securo mostra aqui. Para encontrá-los, limpe o filtro de datas em Transações e busque por {{tag}}."
+    }
+  }
+}
